@@ -1,6 +1,22 @@
 Changelog
 =========
 
+3.5.0 (not released)
+--------------------
+
+- iotlab-auth: personal tokens of the REST API 2.0.0. ``-u`` creates a
+  token with the password and stores it in ~/.iotlabrc instead of the
+  password (--name, --scopes, --expires); --token stores a token created
+  in the web portal (asked, or read from stdin with ``-``); --list-tokens,
+  --revoke and --logout. On an API without tokens the password is stored
+  as before. ~/.iotlabrc keeps its login:base64(secret) format, so older
+  iotlabcli versions sharing it keep working.
+- IOTLAB_TOKEN environment variable: a token that overrides ~/.iotlabrc
+- Api(token=...) and a stored token send a Bearer header;
+  auth.get_api_auth and auth.auth_header for the other tools
+- a warning (on a terminal, once) when the stored token expires within
+  30 days
+
 3.4.0
 -----
 

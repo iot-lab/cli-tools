@@ -185,8 +185,9 @@ def catch_missing_auth_cli() -> Generator[None, None, None]:
     """Catch HTTPError 401 and display a message on missing iotlab-auth."""
 
     auth_cli_err = (
-        "HTTP Error 401: Unauthorized: Wrong login/password\n\n"
-        "\tRegister your login:password using `iotlab-auth`\n"
+        "HTTP Error 401: Unauthorized: wrong login/password, or an invalid"
+        " or expired token\n\n"
+        "\tStore new credentials with `iotlab-auth -u <login>`\n"
     )
     try:
         yield

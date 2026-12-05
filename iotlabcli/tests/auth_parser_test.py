@@ -21,19 +21,26 @@
 
 """Test the iotlabcli.parser.auth module"""
 
+import datetime
 import io
 import json
 import os
 import sys
 import time
 import unittest
+from base64 import b64encode
 from unittest.mock import Mock, patch
 
 from requests.auth import HTTPBasicAuth
 
 import iotlabcli.parser.auth as auth_parser
 from iotlabcli import auth, rest
-from iotlabcli.tests.auth_test import RcFileTestCase, make_token
+from iotlabcli.tests.auth_test import (
+    RcFileTestCase,
+    TtyStringIO,
+    make_token,
+    remove_file,
+)
 from iotlabcli.tests.my_mock import RequestRet
 
 # pylint: disable=missing-docstring,too-many-public-methods
@@ -53,6 +60,22 @@ def created(token, name="laptop"):
     }
 
 
+def ret(status, content="", headers=None):
+    """A response: content JSON encoded, or a str body as is"""
+    if not isinstance(content, str):
+        content = json.dumps(content)
+    return RequestRet(status, content=content, headers=headers)
+
+
+def rc_line(login, secret):
+    """Line of the rc file: login:base64(secret)"""
+    return f"{login}:{b64encode(secret.encode('utf-8')).decode('utf-8')}"
+
+
+HTML_ERROR = "<html><body><h1>HTTP Status 500</h1>Internal error</body></html>"
+FUTURE_DAY = (datetime.date.today() + datetime.timedelta(days=60)).isoformat()
+
+
 class TestAuthTokens(RcFileTestCase):
     """iotlab-auth options of the personal tokens, requests mocked"""
 
@@ -68,8 +91,12 @@ class TestAuthTokens(RcFileTestCase):
         self.token = make_token(sub="user", exp=int(time.time()) + 300 * 86400)
 
     def answer(self, status, content="", headers=None):
-        body = json.dumps(content) if content != "" else ""
-        self.request.return_value = RequestRet(status, content=body, headers=headers)
+        self.request.side_effect = None
+        self.request.return_value = ret(status, content, headers)
+
+    def answers(self, *rets):
+        """Answers of successive requests"""
+        self.request.side_effect = list(rets)
 
     def call(self):
         """method, url, kwargs of the last request"""
@@ -97,7 +124,7 @@ class TestAuthTokens(RcFileTestCase):
             {"name": "laptop", "scopes": DEFAULT_SCOPES, "expires": "1y"},
             kwargs["json"],
         )
-        self.assertEqual(f"token:user:{self.token}\n", self.rc_content())
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
         self.assertNotIn("pwd", self.rc_content())
         self.assertIn("Written", self.output())
         self.assertFalse(self.getpass.called)
@@ -115,22 +142,26 @@ class TestAuthTokens(RcFileTestCase):
                 "--scopes",
                 "read, experiments",
                 "--expires",
-                "2027-01-31",
+                FUTURE_DAY,
             ]
         )
         _, _, kwargs = self.call()
         self.assertEqual(HTTPBasicAuth("user@example.org", "prompted"), kwargs["auth"])
         self.assertEqual(
-            {"name": "ci", "scopes": ["read", "experiments"], "expires": "2027-01-31"},
+            {"name": "ci", "scopes": ["read", "experiments"], "expires": FUTURE_DAY},
             kwargs["json"],
         )
-        self.assertEqual(f"token:user:{self.token}\n", self.rc_content())
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
 
     def test_create_token_bad_expires(self):
-        """--expires checked before any request"""
-        with self.assertRaises(SystemExit):
-            auth_parser.main(["-u", "user", "-p", "pwd", "--expires", "2w"])
+        """--expires checked before any request: a value, a date, a past
+        date"""
+        yesterday = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+        for value in ("2w", "2027-02-30", "2027-1-31", yesterday):
+            with self.assertRaises(SystemExit):
+                auth_parser.main(["-u", "user", "-p", "pwd", "--expires", value])
         self.assertFalse(self.request.called)
+        self.assertIn("the date is past", self.output())
 
     def test_create_token_no_scope(self):
         with self.assertRaises(SystemExit):
@@ -151,20 +182,63 @@ class TestAuthTokens(RcFileTestCase):
         self.assertIn("retry in 42 seconds", self.output())
         self.assertFalse(os.path.exists(TEST_RC_FILE))
 
-    def test_create_token_not_supported(self):
-        """An API without personal tokens: nothing stored, no password"""
-        self.answer(404, {"detail": "Not Found"})
+    def test_create_token_fallback(self):
+        """No tokens on this API (404, 405, 503, a 5xx not JSON as the
+        Java 1.0 API): the password checked with GET /user and stored as
+        before, one line said"""
+        cases = (
+            ret(404, {"detail": "Not Found"}),
+            ret(405, {"detail": "Method Not Allowed"}),
+            ret(503, {"detail": "tokens disabled"}),
+            ret(500, HTML_ERROR),
+            ret(502, ""),
+        )
+        for error in cases:
+            remove_file(TEST_RC_FILE)
+            self.stderr.seek(0)
+            self.stderr.truncate()
+            self.answers(error, ret(200, {"login": "user"}))
+            auth_parser.main(["-u", "user", "-p", "pwd"])
+            method, url, kwargs = self.call()
+            self.assertEqual(("get", rest.Api.url + "user"), (method, url))
+            self.assertEqual(HTTPBasicAuth("user", "pwd"), kwargs["auth"])
+            self.assertEqual(rc_line("user", "pwd"), self.rc_content())
+            self.assertEqual(
+                "tokens are not available on this API, password stored\n",
+                self.stderr.getvalue(),
+            )
+            self.assertNotIn("<html", self.output())
+
+    def test_create_token_fallback_wrong_password(self):
+        """The fallback checks the password: nothing stored when wrong"""
+        self.answers(ret(500, HTML_ERROR), ret(401, HTML_ERROR))
         with self.assertRaises(SystemExit):
             auth_parser.main(["-u", "user", "-p", "pwd"])
-        self.assertIn("personal tokens", self.output())
+        self.assertIn("Wrong login:password", self.output())
+        self.assertNotIn("<html", self.output())
         self.assertFalse(os.path.exists(TEST_RC_FILE))
 
-    def test_create_token_disabled(self):
-        """Another HTTP error (tokens disabled) shown as is"""
-        self.answer(503, {"detail": "tokens disabled"})
+    def test_create_token_json_server_error(self):
+        """A JSON 5xx is reported, formatted, nothing stored"""
+        self.answer(500, {"detail": "Tokens store unavailable"})
         with self.assertRaises(SystemExit):
             auth_parser.main(["-u", "user", "-p", "pwd"])
-        self.assertIn("tokens disabled", self.output())
+        self.assertIn("HTTP Error 500: Tokens store unavailable", self.output())
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_create_token_refused_scope(self):
+        """422 reported with the messages of its detail"""
+        self.answer(422, {"detail": "Scopes refused in a personal token: tokens"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd", "--scopes", "tokens"])
+        self.assertIn(
+            "HTTP Error 422: Scopes refused in a personal token: tokens", self.output()
+        )
+        detail = [{"loc": ["body", "name"], "msg": "String should have at most"}]
+        self.answer(422, {"detail": detail})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertIn("HTTP Error 422: String should have at most", self.output())
         self.assertFalse(os.path.exists(TEST_RC_FILE))
 
     def test_store_token(self):
@@ -174,8 +248,26 @@ class TestAuthTokens(RcFileTestCase):
         method, url, kwargs = self.call()
         self.assertEqual(("get", rest.Api.url + "user"), (method, url))
         self.assertEqual(rest.TokenAuth(self.token), kwargs["auth"])
-        self.assertEqual(f"token:user:{self.token}\n", self.rc_content())
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
         self.assertIn("Written", self.output())
+
+    def test_store_token_prompt(self):
+        """--token without a value: asked without echo"""
+        self.getpass.return_value = self.token
+        self.answer(200, {"login": "user"})
+        auth_parser.main(["--token"])
+        self.assertTrue(self.getpass.called)
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+
+    def test_store_token_stdin(self):
+        """--token -: one line read from stdin"""
+        patch("sys.stdin", io.StringIO(self.token + "\nnext\n")).start()
+        self.answer(200, {"login": "user"})
+        auth_parser.main(["--token", "-"])
+        _, _, kwargs = self.call()
+        self.assertEqual(rest.TokenAuth(self.token), kwargs["auth"])
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+        self.assertFalse(self.getpass.called)
 
     def test_store_not_a_token(self):
         """--token with a value that is not a token: no request"""
@@ -250,6 +342,7 @@ class TestAuthTokens(RcFileTestCase):
         self.answer(500, {"detail": "error"})
         with self.assertRaises(SystemExit):
             auth_parser.main(["--logout"])
+        self.assertIn("HTTP Error 500: error", self.output())
         self.assertTrue(os.path.exists(TEST_RC_FILE))
 
     def test_logout_old_file(self):
@@ -266,6 +359,7 @@ class TestAuthTokens(RcFileTestCase):
 
     def test_expiry_warning_on_list(self):
         """The 30 days warning when the stored token is read"""
+        self.stderr = patch("sys.stderr", new_callable=TtyStringIO).start()
         auth.write_token_file("user", make_token(sub="user", exp=int(time.time())))
         self.answer(200, [])
         auth_parser.main(["--list-tokens"])
@@ -294,6 +388,7 @@ class TestDefaultTokenName(unittest.TestCase):
 @patch("iotlabcli.auth.add_ssh_key")
 @patch("iotlabcli.auth.write_token_file")
 @patch("iotlabcli.parser.auth.default_token_name", Mock(return_value="laptop"))
+@patch("requests.request", Mock(side_effect=AssertionError("network")))
 class TestMainAuthParser(unittest.TestCase):
     @patch("getpass.getpass")
     def test_main(self, getpass_m, store_m, ssh_key_m, ssh_keys_m):

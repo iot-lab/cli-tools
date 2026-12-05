@@ -53,8 +53,10 @@ Examples:
     * Create a personal token and store it (asks the password):
         $ iotlab-auth -u login
         $ iotlab-auth -u login --name ci --scopes read,experiments --expires 30d
-    * Store a token created in the web portal:
-        $ iotlab-auth --token <token>
+    * Store a token created in the web portal (asked without echo, or
+      read from stdin with '-'):
+        $ iotlab-auth --token
+        $ echo "$TOKEN" | iotlab-auth --token -
     * List or revoke your tokens (asks the password):
         $ iotlab-auth --list-tokens
         $ iotlab-auth --revoke <jti>
@@ -64,6 +66,7 @@ Examples:
 Scopes: read, experiments, profiles, firmwares, streaming, destinations,
 ssh-keys:add (admin for the administrators).
 The IOTLAB_TOKEN environment variable overrides the credentials file.
+On an API without personal tokens, -u stores the password as before.
 """
 
 SUBMIT_EPILOG = """

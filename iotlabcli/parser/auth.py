@@ -24,11 +24,13 @@
 import argparse
 import contextlib
 import getpass
+import json
 import re
 import socket
 import sys
 from argparse import ArgumentParser, RawTextHelpFormatter
 from collections.abc import Generator
+from datetime import date, datetime, timezone
 from typing import Any
 from urllib.error import HTTPError
 
@@ -40,15 +42,20 @@ AUTH_PARSER = """
 iotlab-auth command-line stores your credentials.
 With your login and password, it creates a personal token of the
 IoT-LAB API and stores it in the file .iotlabrc of your home directory
-(never the password). The IOTLAB_TOKEN environment variable overrides
-this file.
+instead of the password (the password only on an API without tokens).
+The IOTLAB_TOKEN environment variable overrides this file.
 
 """
 
 DEFAULT_SCOPES = "read,experiments,profiles,firmwares,streaming"
 DEFAULT_EXPIRES = "1y"
-_EXPIRES = re.compile(r"7d|30d|90d|1y|never|\d{4}-\d{2}-\d{2}")
+_DURATIONS = ("7d", "30d", "90d", "1y", "never")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 WRONG_PASSWORD = "Wrong login:password"
+NO_TOKENS = "tokens are not available on this API, password stored"
+# answers of an API without personal tokens (the Java 1.0 API: a 500
+# with an HTML body)
+_NO_TOKENS_CODES = (404, 405, 503)
 
 
 def scopes_list(value: str) -> list[str]:
@@ -69,11 +76,25 @@ def expires_value(value: str) -> str:
     >>> expires_value("30d")
     '30d'
     """
-    if not _EXPIRES.fullmatch(value):
+    if value in _DURATIONS:
+        return value
+    day = _expires_date(value)
+    # the token expires at the end of that day, UTC
+    if day < datetime.now(timezone.utc).date():
+        raise argparse.ArgumentTypeError(f"invalid value {value!r}: the date is past")
+    return value
+
+
+def _expires_date(value: str) -> date:
+    """The date of a YYYY-MM-DD --expires value"""
+    try:
+        if not _DATE.fullmatch(value):
+            raise ValueError(value)
+        return date.fromisoformat(value)
+    except ValueError:
         raise argparse.ArgumentTypeError(
             f"invalid value {value!r}: 7d, 30d, 90d, 1y, never or YYYY-MM-DD"
         )
-    return value
 
 
 def default_token_name() -> str:
@@ -146,7 +167,10 @@ def _add_token_arguments(parser: ArgumentParser) -> None:
         "--token",
         dest="token_value",
         metavar="TOKEN",
-        help="store a token created in the web portal",
+        nargs="?",
+        const="",
+        help="store a token created in the web portal: asked without a"
+        " value, read from stdin with '-'",
     )
     actions.add_argument(
         "--list-tokens",
@@ -163,23 +187,76 @@ def _add_token_arguments(parser: ArgumentParser) -> None:
     )
 
 
+def _error_body(err: HTTPError) -> Any:
+    """JSON body of an HTTP error, None when it is not JSON (an HTML page)"""
+    try:
+        return json.loads(err.msg)
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_detail(body: Any) -> str:
+    """The 'detail' of a FastAPI error: a message, or the messages of a
+    validation error"""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, list):
+        return "; ".join(
+            str(item.get("msg", item)) if isinstance(item, dict) else str(item)
+            for item in detail
+        )
+    return "" if detail is None else str(detail)
+
+
+def _error_message(err: HTTPError, messages: dict[int, str]) -> str:
+    """A one line message of an HTTP error, never its HTML body"""
+    if err.code == 429:
+        retry = (err.headers or {}).get("Retry-After", "60")
+        return f"Too many logins, retry in {retry} seconds"
+    if err.code in messages:
+        return messages[err.code]
+    detail = _error_detail(_error_body(err))
+    return f"HTTP Error {err.code}: {detail}" if detail else f"HTTP Error {err.code}"
+
+
 @contextlib.contextmanager
 def _http_errors(messages: dict[int, str]) -> Generator[None, None, None]:
     """HTTP errors of the token requests as RuntimeError messages"""
     try:
         yield
     except HTTPError as err:
-        if err.code == 429:
-            retry = (err.headers or {}).get("Retry-After", "60")
-            raise RuntimeError(f"Too many logins, retry in {retry} seconds")
-        if err.code in messages:
-            raise RuntimeError(messages[err.code])
-        raise
+        raise RuntimeError(_error_message(err, messages))
+
+
+def _tokens_unavailable(err: HTTPError) -> bool:
+    """The API has no personal tokens: 404, 405, 503 or a 5xx whose body
+    is not JSON"""
+    if err.code in _NO_TOKENS_CODES:
+        return True
+    return err.code >= 500 and _error_body(err) is None
+
+
+def _store_token_or_password(
+    api: auth.Api, request: dict, username: str, password: str
+) -> None:
+    """Store a new token; the password as before when the API has no
+    personal tokens, once checked"""
+    try:
+        token = api.create_token(request)["token"]
+    except HTTPError as err:
+        if not _tokens_unavailable(err):
+            raise RuntimeError(_error_message(err, {401: WRONG_PASSWORD}))
+        with _http_errors({401: WRONG_PASSWORD}):
+            api.get_user()
+        auth.write_password_file(username, password)
+        print(NO_TOKENS, file=sys.stderr)
+        return
+    login = auth.token_claims(token).get("sub") or username
+    auth.write_token_file(login, token)
 
 
 def _create_token(opts: argparse.Namespace) -> str:
-    """A token created with the password and stored, never the password;
-    the ssh keys options use the password"""
+    """A token created with the password and stored instead of the
+    password; the ssh keys options use the password"""
     password = opts.password or getpass.getpass()
     api = auth.Api(opts.username, password)
     request = {
@@ -187,14 +264,7 @@ def _create_token(opts: argparse.Namespace) -> str:
         "scopes": opts.scopes,
         "expires": opts.expires,
     }
-    messages = {
-        401: WRONG_PASSWORD,
-        404: "This IoT-LAB API has no personal tokens",
-    }
-    with _http_errors(messages):
-        token = api.create_token(request)["token"]
-    login = auth.token_claims(token).get("sub") or opts.username
-    auth.write_token_file(login, token)
+    _store_token_or_password(api, request, opts.username, password)
     if opts.list_keys:
         auth.ssh_keys(api=api)
     if opts.add_key:
@@ -203,6 +273,16 @@ def _create_token(opts: argparse.Namespace) -> str:
         except ValueError as exc:
             print(exc)
     return "Written"
+
+
+def _read_token(value: str) -> str:
+    """The --token value: asked without echo when empty, a line of stdin
+    for '-'"""
+    if value == "":
+        return getpass.getpass("Token: ").strip()
+    if value == "-":
+        return sys.stdin.readline().strip()
+    return value
 
 
 def _store_token(token: str) -> str:
@@ -248,7 +328,7 @@ def _revoke_own_token(token: str) -> None:
         auth.Api(token=token).revoke_own_token()
     except HTTPError as err:
         if err.code != 401:
-            raise
+            raise RuntimeError(_error_message(err, {}))
 
 
 def _ssh_keys_only(opts: argparse.Namespace) -> Any:
@@ -269,8 +349,8 @@ def auth_parse_and_run(opts: argparse.Namespace) -> Any:  # noqa: C901
     """
     if opts.logout:
         return _logout()
-    if opts.token_value:
-        return _store_token(opts.token_value)
+    if opts.token_value is not None:
+        return _store_token(_read_token(opts.token_value))
     if opts.list_tokens or opts.revoke:
         return _manage_tokens(opts)
     if opts.username is None:

@@ -76,6 +76,9 @@ class Token(str):
 
     __slots__ = ()
 
+    def __repr__(self) -> str:
+        return "Token(<hidden>)"
+
 
 class TokenAuth(AuthBase):
     """Bearer authentication with a personal token; its repr never

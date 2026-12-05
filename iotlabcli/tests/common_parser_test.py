@@ -69,7 +69,10 @@ class TestCommonParser(unittest.TestCase):
             # HTTPError, both cases
             err = HTTPError(None, 401, "msg", None, None)
             function.side_effect = err
-            self.assertRaises(SystemExit, common.main_cli, function, parser)
+            with patch("sys.stderr", new_callable=StringIO) as stderr:
+                self.assertRaises(SystemExit, common.main_cli, function, parser)
+            self.assertIn("invalid or expired token", stderr.getvalue())
+            self.assertIn("iotlab-auth", stderr.getvalue())
             err = HTTPError(None, 200, "msg", None, None)
             function.side_effect = err
             self.assertRaises(SystemExit, common.main_cli, function, parser)
