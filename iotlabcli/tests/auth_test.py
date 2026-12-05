@@ -343,6 +343,20 @@ class TestTokenFile(RcFileTestCase):
         basic = b64encode(b"user:pwd").decode("ascii")
         self.assertEqual({"Authorization": f"Basic {basic}"}, auth.auth_header())
 
+    def test_auth_header_given_credentials(self):
+        """-u/-p of the command apply over the stored token; a login alone
+        asks its password"""
+        auth.write_token_file("username", self.token)
+        basic = b64encode(b"user:pwd").decode("ascii")
+        self.assertEqual(
+            {"Authorization": f"Basic {basic}"}, auth.auth_header("user", "pwd")
+        )
+        basic = b64encode(b"user:asked").decode("ascii")
+        with patch("getpass.getpass", return_value="asked"):
+            header = auth.auth_header("user")
+        self.assertEqual({"Authorization": f"Basic {basic}"}, header)
+        self.assertEqual({"Authorization": f"Bearer {self.token}"}, auth.auth_header())
+
     def test_bad_token_file(self):
         """A line of three fields is a format error that does not show the
         line"""

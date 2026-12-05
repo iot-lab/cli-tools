@@ -235,6 +235,34 @@ def _tokens_unavailable(err: HTTPError) -> bool:
     return err.code >= 500 and _error_body(err) is None
 
 
+def _stored_token() -> str | None:
+    """The token of the rc file, None without one (a password, no file, a
+    file of another format)"""
+    try:
+        _, secret = auth.read_rc_file()
+    except ValueError:
+        return None
+    return secret if isinstance(secret, auth.Token) else None
+
+
+def _revoke_replaced(previous: str | None, token: str) -> None:
+    """The token replaced in the rc file revokes itself; already invalid
+    (401) is fine, another failure only warned: the new token is stored"""
+    if previous is None or previous == token:
+        return
+    try:
+        _revoke_own_token(previous)
+    except (RuntimeError, OSError) as exc:
+        print(f"Warning: the previous token is not revoked: {exc}", file=sys.stderr)
+
+
+def _write_token(login: str, token: str) -> None:
+    """Store a token in the rc file, revoke the token it replaces"""
+    previous = _stored_token()
+    auth.write_token_file(login, token)
+    _revoke_replaced(previous, token)
+
+
 def _store_token_or_password(
     api: auth.Api, request: dict, username: str, password: str
 ) -> None:
@@ -251,7 +279,7 @@ def _store_token_or_password(
         print(NO_TOKENS, file=sys.stderr)
         return
     login = auth.token_claims(token).get("sub") or username
-    auth.write_token_file(login, token)
+    _write_token(login, token)
 
 
 def _create_token(opts: argparse.Namespace) -> str:
@@ -286,18 +314,23 @@ def _read_token(value: str) -> str:
 
 
 def _store_token(token: str) -> str:
-    """A token made in the portal, checked with GET /user, then stored"""
+    """A token made in the portal, checked with GET /user, then stored; a
+    403 is a valid token without the read scope, stored with its sub"""
     if not auth.is_token(token):
         raise ValueError("--token: not an IoT-LAB token")
-    with _http_errors({401: "Invalid token"}):
-        user = auth.Api(token=token).get_user()
-    login = user.get("login") or auth.token_claims(token).get("sub")
-    auth.write_token_file(login, token)
+    login = None
+    try:
+        login = auth.Api(token=token).get_user().get("login")
+    except HTTPError as err:
+        if err.code != 403:
+            raise RuntimeError(_error_message(err, {401: "Invalid token"}))
+    _write_token(login or auth.token_claims(token).get("sub"), token)
     return "Written"
 
 
 def _manage_tokens(opts: argparse.Namespace) -> Any:
-    """List or revoke the tokens, with the password"""
+    """List the personal tokens (not the sessions of the portal) or revoke
+    a token, with the password"""
     login = opts.username or auth.get_user_credentials()[0]
     if login is None:
         raise RuntimeError("the following arguments are required: -u/--user")
@@ -307,7 +340,8 @@ def _manage_tokens(opts: argparse.Namespace) -> Any:
         if opts.revoke:
             api.revoke_token(opts.revoke)
             return "Revoked"
-        return api.get_tokens()
+        tokens = api.get_tokens()
+    return [token for token in tokens if token.get("kind") == "personal"]
 
 
 def _logout() -> str:
@@ -338,9 +372,31 @@ def _ssh_keys_only(opts: argparse.Namespace) -> Any:
     if opts.list_keys:
         auth.ssh_keys()
     if opts.add_key:
-        auth.add_ssh_key(opts.identity_file)
+        _add_ssh_key(opts.identity_file)
         return "Key added"
     return None
+
+
+def _add_ssh_key(identity_file: str) -> None:
+    """Add the key with the stored password, or with the password of the
+    login of the stored token"""
+    api = _password_api()
+    if api is None:
+        auth.add_ssh_key(identity_file)
+        return
+    with _http_errors({401: WRONG_PASSWORD}):
+        auth.add_ssh_key(identity_file, api=api)
+
+
+def _password_api() -> auth.Api | None:
+    """With a stored token, the password of its login, asked: a token may
+    not have the ssh-keys:add scope. None with a stored password."""
+    login, secret = auth.read_stored_credentials()
+    if not isinstance(secret, auth.Token):
+        return None
+    if not login:
+        raise RuntimeError("the following arguments are required: -u/--user")
+    return auth.Api(login, getpass.getpass())
 
 
 def auth_parse_and_run(opts: argparse.Namespace) -> Any:  # noqa: C901

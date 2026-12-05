@@ -72,6 +72,10 @@ def rc_line(login, secret):
     return f"{login}:{b64encode(secret.encode('utf-8')).decode('utf-8')}"
 
 
+PERSONAL = {"jti": "jti1", "name": "laptop", "kind": "personal", "scopes": ["read"]}
+# the portal session of the user, in the answers of GET /user/tokens
+SESSION = {"jti": "jti2", "name": "portal", "kind": "session", "scopes": []}
+
 HTML_ERROR = "<html><body><h1>HTTP Status 500</h1>Internal error</body></html>"
 FUTURE_DAY = (datetime.date.today() + datetime.timedelta(days=60)).isoformat()
 
@@ -286,21 +290,116 @@ class TestAuthTokens(RcFileTestCase):
     def test_list_tokens(self):
         """--list-tokens: the password asked, the login of the stored token"""
         auth.write_token_file("user", self.token)
-        tokens = [{"jti": "jti1", "name": "laptop", "kind": "personal"}]
-        self.answer(200, tokens)
+        self.answer(200, [PERSONAL, SESSION])
         auth_parser.main(["--list-tokens"])
         method, url, kwargs = self.call()
         self.assertEqual(("get", rest.Api.url + "user/tokens"), (method, url))
         self.assertEqual(HTTPBasicAuth("user", "prompted"), kwargs["auth"])
-        self.assertEqual(tokens, json.loads(self.output()))
+        # the personal tokens only, not the sessions of the portal
+        self.assertEqual([PERSONAL], json.loads(self.output()))
 
     def test_list_tokens_user(self):
         """--list-tokens with -u/-p, no stored file"""
-        self.answer(200, [])
+        self.answer(200, [SESSION])
         auth_parser.main(["--list-tokens", "-u", "other", "-p", "pwd"])
         _, _, kwargs = self.call()
         self.assertEqual(HTTPBasicAuth("other", "pwd"), kwargs["auth"])
         self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_create_token_revokes_the_replaced_token(self):
+        """-u: the token of the rc file revokes itself once the new one is
+        stored; an invalid one (401) is fine, another error only warned"""
+        old = make_token(sub="user", jti="old")
+        for answer in (ret(204), ret(401, {"detail": "Invalid token"})):
+            auth.write_token_file("user", old)
+            self.answers(ret(200, created(self.token)), answer)
+            auth_parser.main(["-u", "user", "-p", "pwd"])
+            method, url, kwargs = self.call()
+            self.assertEqual(("delete", rest.Api.url + "auth/token"), (method, url))
+            self.assertEqual(rest.TokenAuth(old), kwargs["auth"])
+            self.assertEqual(rc_line("user", self.token), self.rc_content())
+        auth.write_token_file("user", old)
+        self.answers(ret(200, created(self.token)), ret(500, {"detail": "error"}))
+        auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+        self.assertIn("previous token is not revoked: HTTP Error 500", self.output())
+
+    def test_create_token_over_a_password(self):
+        """A password in the rc file: nothing to revoke"""
+        auth.write_password_file("user", "pwd")
+        self.answer(200, created(self.token))
+        auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertEqual(1, self.request.call_count)
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+
+    def test_create_token_over_a_bad_file(self):
+        """An rc file of another format: replaced, nothing to revoke"""
+        with open(TEST_RC_FILE, "w", encoding="utf-8") as rc_file:
+            rc_file.write("not:a:line\n")
+        self.answer(200, created(self.token))
+        auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertEqual(1, self.request.call_count)
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+
+    def test_add_ssh_key_token_without_login(self):
+        """IOTLAB_TOKEN without a sub: no login to ask the password of"""
+        os.environ["IOTLAB_TOKEN"] = make_token(sub="")
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-k"])
+        self.assertIn("-u/--user", self.output())
+        self.assertFalse(self.getpass.called)
+        self.assertFalse(self.request.called)
+
+    def test_store_token_revokes_the_replaced_token(self):
+        old = make_token(sub="user", jti="old")
+        auth.write_token_file("user", old)
+        self.answers(ret(200, {"login": "user"}), ret(204))
+        auth_parser.main(["--token", self.token])
+        method, url, kwargs = self.call()
+        self.assertEqual(("delete", rest.Api.url + "auth/token"), (method, url))
+        self.assertEqual(rest.TokenAuth(old), kwargs["auth"])
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+        # the same token stored again: never revoked
+        self.answers(ret(200, {"login": "user"}))
+        auth_parser.main(["--token", self.token])
+        method, _, _ = self.call()
+        self.assertEqual("get", method)
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+
+    def test_store_token_without_read_scope(self):
+        """--token: a 403 on GET /user is a valid token without the read
+        scope, stored with its sub"""
+        token = make_token(sub="ci-user")
+        self.answer(403, {"detail": "Token scope required: read"})
+        auth_parser.main(["--token", token])
+        self.assertEqual(rc_line("ci-user", token), self.rc_content())
+
+    def test_add_ssh_key_after_token(self):
+        """The documented sequence: -u stores a token, then -k asks the
+        password of its login and adds the key with it"""
+        identity = TEST_RC_FILE + "_id"
+        with open(identity + ".pub", "w", encoding="utf-8") as pub:
+            pub.write("ssh-ed25519 AAAA user@laptop\n")
+        self.addCleanup(remove_file, identity + ".pub")
+        self.answer(200, created(self.token))
+        auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertFalse(self.getpass.called)
+        self.answers(ret(200, {"sshkeys": []}), ret(200))
+        auth_parser.main(["-k", "-i", identity])
+        self.assertTrue(self.getpass.called)
+        method, url, kwargs = self.call()
+        self.assertEqual(("post", rest.Api.url + "user/keys"), (method, url))
+        self.assertEqual(HTTPBasicAuth("user", "prompted"), kwargs["auth"])
+        self.assertEqual({"sshkeys": ["ssh-ed25519 AAAA user@laptop"]}, kwargs["json"])
+        self.assertIn("Key added", self.output())
+        self.assertEqual(rc_line("user", self.token), self.rc_content())
+
+    def test_add_ssh_key_after_token_wrong_password(self):
+        auth.write_token_file("user", self.token)
+        self.answer(401, {"detail": "Invalid credentials"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-k"])
+        self.assertIn("Wrong login:password", self.output())
 
     def test_list_tokens_no_login(self):
         with self.assertRaises(SystemExit):
@@ -361,7 +460,7 @@ class TestAuthTokens(RcFileTestCase):
         """The 30 days warning when the stored token is read"""
         self.stderr = patch("sys.stderr", new_callable=TtyStringIO).start()
         auth.write_token_file("user", make_token(sub="user", exp=int(time.time())))
-        self.answer(200, [])
+        self.answer(200, [SESSION])
         auth_parser.main(["--list-tokens"])
         self.assertIn("expire", self.stderr.getvalue())
 
@@ -384,6 +483,8 @@ class TestDefaultTokenName(unittest.TestCase):
 
 
 @patch("sys.stderr", sys.stdout)
+@patch("iotlabcli.auth.RC_FILE", "test_iotlabrc_main_parser_file")
+@patch.dict(os.environ, {"IOTLAB_TOKEN": ""})
 @patch("iotlabcli.auth.ssh_keys")
 @patch("iotlabcli.auth.add_ssh_key")
 @patch("iotlabcli.auth.write_token_file")

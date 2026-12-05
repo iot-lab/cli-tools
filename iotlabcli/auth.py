@@ -138,9 +138,12 @@ def get_api_auth(username: str | None = None, password: str | None = None) -> Au
     return HTTPBasicAuth(username, password)
 
 
-def auth_header() -> dict[str, str]:
-    """Authorization header of the stored credentials, {} without any"""
-    username, password = get_user_credentials()
+def auth_header(
+    username: str | None = None, password: str | None = None
+) -> dict[str, str]:
+    """Authorization header of the credentials (as get_user_credentials:
+    the given ones, else the stored ones), {} without any"""
+    username, password = get_user_credentials(username, password)
     if password is None:
         return {}
     if isinstance(password, Token):
