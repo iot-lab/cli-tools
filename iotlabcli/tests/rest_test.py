@@ -29,6 +29,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 
+import requests
+from requests.auth import HTTPBasicAuth
+
 from iotlabcli import rest
 from iotlabcli.helpers import json_dumps
 from iotlabcli.tests.my_mock import RequestRet
@@ -123,6 +126,44 @@ class TestRest(unittest.TestCase):
             auth=_auth,
         )
         self.assertEqual(ret_expected, ret)
+        patch.stopall()
+
+    def test_token_sends_bearer(self):
+        """Api(token=...) sends the token in a Bearer header, never Basic"""
+        api = rest.Api(token="aaa.bbb.ccc")
+        self.assertIsInstance(api.auth, rest.TokenAuth)
+        request = requests.Request("GET", self._url, auth=api.auth).prepare()
+        self.assertEqual("Bearer aaa.bbb.ccc", request.headers["Authorization"])
+        self.assertNotIn("aaa.bbb.ccc", repr(api.auth))
+
+    def test_token_as_password(self):
+        """A rest.Token password (read from the rc file) is a Bearer token,
+        a plain password stays Basic"""
+        api = rest.Api("user", rest.Token("aaa.bbb.ccc"))
+        self.assertEqual(rest.TokenAuth("aaa.bbb.ccc"), api.auth)
+        api = rest.Api("user", "aaa.bbb.ccc")
+        self.assertIsInstance(api.auth, HTTPBasicAuth)
+        self.assertEqual(HTTPBasicAuth(None, None), rest.Api().auth)
+
+    def test_token_auth_compare(self):
+        """TokenAuth equality on the value"""
+        self.assertEqual(rest.TokenAuth("a"), rest.TokenAuth("a"))
+        self.assertNotEqual(rest.TokenAuth("a"), rest.TokenAuth("b"))
+        self.assertNotEqual(rest.TokenAuth("a"), "a")
+
+    def test_token_methods(self):
+        """Personal tokens methods of the API"""
+        m_method = patch("iotlabcli.rest.Api.method").start()
+        self.api.create_token({"name": "laptop"})
+        m_method.assert_called_with("auth/token", "post", json={"name": "laptop"})
+        self.api.revoke_own_token()
+        m_method.assert_called_with("auth/token", "delete")
+        self.api.get_tokens()
+        m_method.assert_called_with("user/tokens")
+        self.api.revoke_token("abc")
+        m_method.assert_called_with("user/tokens/abc", "delete")
+        self.api.get_user()
+        m_method.assert_called_with("user")
         patch.stopall()
 
     @patch("iotlabcli.rest.Api.method")

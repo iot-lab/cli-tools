@@ -32,7 +32,7 @@ import sys
 from typing import Any
 
 import requests
-from requests.auth import HTTPBasicAuth
+from requests.auth import AuthBase, HTTPBasicAuth
 
 from iotlabcli import helpers
 
@@ -69,6 +69,38 @@ except ImportError:
     pass
 
 
+class Token(str):
+    """A personal token used where a password is expected: the
+    credentials read from the rc file or IOTLAB_TOKEN are (login, Token),
+    and Api sends a Token in a Bearer header"""
+
+    __slots__ = ()
+
+
+class TokenAuth(AuthBase):
+    """Bearer authentication with a personal token; its repr never
+    shows the token"""
+
+    def __init__(self, token: str) -> None:
+        self.token = token
+
+    def __call__(self, request: Any) -> Any:
+        request.headers["Authorization"] = f"Bearer {self.token}"
+        return request
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, TokenAuth) and self.token == other.token
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
+
+    def __hash__(self) -> int:
+        return hash(self.token)
+
+    def __repr__(self) -> str:
+        return "TokenAuth(<hidden>)"
+
+
 # pylint: disable=maybe-no-member,no-member
 class Api:  # pylint:disable=too-many-public-methods
     """IoT-Lab REST API"""
@@ -76,13 +108,24 @@ class Api:  # pylint:disable=too-many-public-methods
     _cache = {}
     url = helpers.read_custom_api_url() or "https://www.iot-lab.info/api/"
 
-    def __init__(self, username: str | None, password: str | None) -> None:
+    def __init__(
+        self,
+        username: str | None = None,
+        password: str | None = None,
+        token: str | None = None,
+    ) -> None:
         """
         :param username: username for Basic password auth
-        :param password: password for Basic auth
-        :param url: url of API.
+        :param password: password for Basic auth, or a Token
+        :param token: personal token, sent in a Bearer header
         """
-        self.auth = HTTPBasicAuth(username, password)
+        if token is None and isinstance(password, Token):
+            token = password
+        self.auth: AuthBase
+        if token is not None:
+            self.auth = TokenAuth(token)
+        else:
+            self.auth = HTTPBasicAuth(username, password)
 
     def get_sites_details(self) -> Any:
         """Get testbed sites details"""
@@ -318,6 +361,29 @@ class Api:  # pylint:disable=too-many-public-methods
             if err.code == 401:
                 return False
             raise  # pragma no cover
+
+    def get_user(self) -> Any:
+        """The authenticated user"""
+        return self.method("user")
+
+    # personal tokens api
+
+    def create_token(self, request: dict) -> Any:
+        """Create a personal token with the password of the Basic auth:
+        name, scopes, expires. The only answer that holds the token"""
+        return self.method("auth/token", "post", json=request)
+
+    def revoke_own_token(self) -> Any:
+        """The token of the Bearer auth revokes itself"""
+        return self.method("auth/token", "delete")
+
+    def get_tokens(self) -> Any:
+        """Valid tokens of the user, without their values (password only)"""
+        return self.method("user/tokens")
+
+    def revoke_token(self, jti: str) -> Any:
+        """Revoke a token of the user by its id (password only)"""
+        return self.method(f"user/tokens/{jti}", "delete")
 
     # ssh keys api
 

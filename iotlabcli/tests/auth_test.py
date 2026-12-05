@@ -23,35 +23,54 @@
 
 # pylint:disable=too-many-public-methods
 
+import io
+import json
 import os
 import stat
+import time
 import unittest
+from base64 import b64encode, urlsafe_b64encode
 from unittest.mock import mock_open, patch
 
-from iotlabcli import auth
+from requests.auth import HTTPBasicAuth
+
+from iotlabcli import auth, rest
 
 TEST_RC_FILE = "test_iotlabrc_file"
 
 
-class TestAuthModule(unittest.TestCase):
+def remove_file(path):
+    """Remove a test file, if any"""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+class RcFileTestCase(unittest.TestCase):
+    """A test rc file, removed before and after, IOTLAB_TOKEN unset"""
+
+    rc_file = TEST_RC_FILE
+
+    def setUp(self):
+        remove_file(self.rc_file)
+        patch("iotlabcli.auth.RC_FILE", self.rc_file).start()
+        patch.dict(os.environ).start()
+        os.environ.pop("IOTLAB_TOKEN", None)
+
+    def tearDown(self):
+        remove_file(self.rc_file)
+        patch.stopall()
+
+
+class TestAuthModule(RcFileTestCase):
     """Test the experiment.auth module"""
 
     def setUp(self):
-        try:
-            os.remove(TEST_RC_FILE)
-        except OSError:
-            pass
-        patch("iotlabcli.auth.RC_FILE", TEST_RC_FILE).start()
+        super().setUp()
         self.passwords = []
         m_getpass = patch("getpass.getpass").start()
         m_getpass.side_effect = self.getpass
-
-    def tearDown(self):
-        try:
-            os.remove(TEST_RC_FILE)
-        except OSError:
-            pass
-        patch.stopall()
 
     def getpass(self):
         """Getpass mock"""
@@ -165,3 +184,140 @@ class TestSSHKeyFeature(unittest.TestCase):
         api.get_ssh_keys.return_value = TEST_SSHKEYS
         auth.ssh_keys()
         api.get_ssh_keys.assert_called_once()
+
+
+def make_token(sub="username", exp=None, jti="jti1"):
+    """A token shaped like the ones of the API (the signature is not
+    checked by the client)"""
+
+    def b64(data):
+        raw = json.dumps(data).encode("utf-8")
+        return urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+
+    claims = {"sub": sub, "jti": jti, "iat": 0}
+    if exp is not None:
+        claims["exp"] = exp
+    return ".".join((b64({"alg": "EdDSA", "typ": "JWT"}), b64(claims), "c2lnbmF0dXJl"))
+
+
+class TestTokenFile(RcFileTestCase):
+    """Personal tokens stored in the rc file or given by IOTLAB_TOKEN"""
+
+    def setUp(self):
+        super().setUp()
+        self.stderr = patch("sys.stderr", new_callable=io.StringIO).start()
+        self.token = make_token(exp=int(time.time()) + 300 * 86400)
+
+    def test_write_token_file_format_and_mode(self):
+        """One line token:<login>:<jwt>, owner only"""
+        umask = os.umask(0o022)
+        try:
+            auth.write_token_file("username", self.token)
+        finally:
+            os.umask(umask)
+        with open(TEST_RC_FILE, encoding="utf-8") as rc_file:
+            self.assertEqual(f"token:username:{self.token}\n", rc_file.read())
+        self.assertEqual(0o600, stat.S_IMODE(os.stat(TEST_RC_FILE).st_mode))
+
+    def test_read_token_file(self):
+        """The token comes back as the password, typed as a token"""
+        auth.write_token_file("username", self.token)
+        username, password = auth.get_user_credentials()
+        self.assertEqual(("username", self.token), (username, password))
+        self.assertIsInstance(password, rest.Token)
+        self.assertEqual("", self.stderr.getvalue())
+
+    def test_read_old_file(self):
+        """The old login:base64(password) is still read, as a password"""
+        auth.write_password_file("username", "pass.with.dots")
+        username, password = auth.get_user_credentials()
+        self.assertEqual(("username", "pass.with.dots"), (username, password))
+        self.assertNotIsInstance(password, rest.Token)
+
+    def test_read_old_file_holding_a_token(self):
+        """A JWT stored as an old format password is a token"""
+        auth.write_password_file("username", self.token)
+        _, password = auth.get_user_credentials()
+        self.assertIsInstance(password, rest.Token)
+
+    def test_iotlab_token_env_wins(self):
+        """IOTLAB_TOKEN overrides the rc file, its login from the token"""
+        auth.write_password_file("other", "password")
+        env_token = make_token(sub="envuser")
+        os.environ["IOTLAB_TOKEN"] = env_token
+        username, password = auth.get_user_credentials()
+        self.assertEqual(("envuser", env_token), (username, password))
+        self.assertIsInstance(password, rest.Token)
+
+    def test_username_given_ignores_token(self):
+        """-u/-p win over the stored token and IOTLAB_TOKEN"""
+        os.environ["IOTLAB_TOKEN"] = self.token
+        self.assertEqual(("user", "pwd"), auth.get_user_credentials("user", "pwd"))
+
+    def test_expiry_warning(self):
+        """A warning on stderr when the token expires within 30 days,
+        without the token"""
+        soon = make_token(exp=int(time.time()) + 10 * 86400)
+        auth.write_token_file("username", soon)
+        auth.get_user_credentials()
+        warning = self.stderr.getvalue()
+        self.assertIn("expires on", warning)
+        self.assertIn("iotlab-auth", warning)
+        self.assertNotIn(soon, warning)
+
+    def test_expired_warning(self):
+        """An expired token says so"""
+        auth.write_token_file("username", make_token(exp=int(time.time()) - 10))
+        auth.get_user_credentials()
+        self.assertIn("expired", self.stderr.getvalue())
+
+    def test_no_warning_without_exp(self):
+        """A token that never expires gives no warning"""
+        auth.write_token_file("username", make_token())
+        auth.get_user_credentials()
+        self.assertEqual("", self.stderr.getvalue())
+
+    def test_get_api_auth(self):
+        """Bearer for a token, Basic for a password"""
+        auth.write_token_file("username", self.token)
+        api_auth = auth.get_api_auth()
+        self.assertIsInstance(api_auth, rest.TokenAuth)
+        self.assertEqual({"Authorization": f"Bearer {self.token}"}, auth.auth_header())
+
+        api_auth = auth.get_api_auth("user", "pwd")
+        self.assertIsInstance(api_auth, HTTPBasicAuth)
+        self.assertEqual(("user", "pwd"), (api_auth.username, api_auth.password))
+
+    def test_auth_header_basic_and_none(self):
+        """Basic header for an old file, nothing without credentials"""
+        self.assertEqual({}, auth.auth_header())
+        auth.write_password_file("user", "pwd")
+        basic = b64encode(b"user:pwd").decode("ascii")
+        self.assertEqual({"Authorization": f"Basic {basic}"}, auth.auth_header())
+
+    def test_bad_token_file(self):
+        """A bad token line is a format error that does not show the line"""
+        with open(TEST_RC_FILE, "w", encoding="utf-8") as rc_file:
+            rc_file.write("token:username:not-a-token\n")
+        with self.assertRaises(ValueError) as err:
+            auth.get_user_credentials()
+        self.assertIn("Bad password file format", str(err.exception))
+
+    def test_remove_rc_file(self):
+        """remove_rc_file removes the file, no error when it is missing"""
+        auth.write_token_file("username", self.token)
+        auth.remove_rc_file()
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+        auth.remove_rc_file()
+
+    def test_is_token(self):
+        """Three base64url parts, a JSON header with an alg"""
+        self.assertTrue(auth.is_token(self.token))
+        self.assertFalse(auth.is_token("pass.with.dots"))
+        self.assertFalse(auth.is_token("a.b"))
+        self.assertFalse(auth.is_token("e30.e30.e30"))
+
+    def test_token_claims(self):
+        """Claims of the token payload, empty when it is not decodable"""
+        self.assertEqual("username", auth.token_claims(self.token)["sub"])
+        self.assertEqual({}, auth.token_claims("a.%%%.c"))

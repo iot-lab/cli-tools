@@ -21,44 +21,296 @@
 
 """Test the iotlabcli.parser.auth module"""
 
+import io
+import json
+import os
 import sys
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from requests.auth import HTTPBasicAuth
 
 import iotlabcli.parser.auth as auth_parser
-from iotlabcli import auth
+from iotlabcli import auth, rest
+from iotlabcli.tests.auth_test import RcFileTestCase, make_token
+from iotlabcli.tests.my_mock import RequestRet
 
 # pylint: disable=missing-docstring,too-many-public-methods
+
+TEST_RC_FILE = "test_iotlabrc_parser_file"
+DEFAULT_SCOPES = ["read", "experiments", "profiles", "firmwares", "streaming"]
+
+
+def created(token, name="laptop"):
+    """Answer of POST /auth/token"""
+    return {
+        "token": token,
+        "jti": "jti1",
+        "name": name,
+        "scopes": DEFAULT_SCOPES,
+        "expires": "2027-12-05T12:00:00+00:00",
+    }
+
+
+class TestAuthTokens(RcFileTestCase):
+    """iotlab-auth options of the personal tokens, requests mocked"""
+
+    rc_file = TEST_RC_FILE
+
+    def setUp(self):
+        super().setUp()
+        self.stdout = patch("sys.stdout", new_callable=io.StringIO).start()
+        self.stderr = patch("sys.stderr", new_callable=io.StringIO).start()
+        self.getpass = patch("getpass.getpass", return_value="prompted").start()
+        patch("iotlabcli.parser.auth.default_token_name", return_value="laptop").start()
+        self.request = patch("requests.request").start()
+        self.token = make_token(sub="user", exp=int(time.time()) + 300 * 86400)
+
+    def answer(self, status, content="", headers=None):
+        body = json.dumps(content) if content != "" else ""
+        self.request.return_value = RequestRet(status, content=body, headers=headers)
+
+    def call(self):
+        """method, url, kwargs of the last request"""
+        args, kwargs = self.request.call_args
+        return args[0], args[1], kwargs
+
+    def rc_content(self):
+        with open(TEST_RC_FILE, encoding="utf-8") as rc_file:
+            return rc_file.read()
+
+    def output(self):
+        out = self.stdout.getvalue() + self.stderr.getvalue()
+        self.assertNotIn(self.token, out)
+        return out
+
+    def test_create_token(self):
+        """-u/-p: a token created with the password, stored, never the
+        password"""
+        self.answer(200, created(self.token))
+        auth_parser.main(["-u", "user", "-p", "pwd"])
+        method, url, kwargs = self.call()
+        self.assertEqual(("post", rest.Api.url + "auth/token"), (method, url))
+        self.assertEqual(HTTPBasicAuth("user", "pwd"), kwargs["auth"])
+        self.assertEqual(
+            {"name": "laptop", "scopes": DEFAULT_SCOPES, "expires": "1y"},
+            kwargs["json"],
+        )
+        self.assertEqual(f"token:user:{self.token}\n", self.rc_content())
+        self.assertNotIn("pwd", self.rc_content())
+        self.assertIn("Written", self.output())
+        self.assertFalse(self.getpass.called)
+
+    def test_create_token_options(self):
+        """--name, --scopes, --expires; the password asked; the login of
+        the token stored (an email given)"""
+        self.answer(200, created(self.token, "ci"))
+        auth_parser.main(
+            [
+                "-u",
+                "user@example.org",
+                "--name",
+                "ci",
+                "--scopes",
+                "read, experiments",
+                "--expires",
+                "2027-01-31",
+            ]
+        )
+        _, _, kwargs = self.call()
+        self.assertEqual(HTTPBasicAuth("user@example.org", "prompted"), kwargs["auth"])
+        self.assertEqual(
+            {"name": "ci", "scopes": ["read", "experiments"], "expires": "2027-01-31"},
+            kwargs["json"],
+        )
+        self.assertEqual(f"token:user:{self.token}\n", self.rc_content())
+
+    def test_create_token_bad_expires(self):
+        """--expires checked before any request"""
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd", "--expires", "2w"])
+        self.assertFalse(self.request.called)
+
+    def test_create_token_no_scope(self):
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd", "--scopes", " , "])
+        self.assertFalse(self.request.called)
+
+    def test_create_token_wrong_password(self):
+        self.answer(401, {"detail": "Invalid credentials"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertIn("Wrong login:password", self.output())
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_create_token_rate_limited(self):
+        self.answer(429, {"detail": "Too many logins"}, headers={"Retry-After": "42"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertIn("retry in 42 seconds", self.output())
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_create_token_not_supported(self):
+        """An API without personal tokens: nothing stored, no password"""
+        self.answer(404, {"detail": "Not Found"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertIn("personal tokens", self.output())
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_create_token_disabled(self):
+        """Another HTTP error (tokens disabled) shown as is"""
+        self.answer(503, {"detail": "tokens disabled"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["-u", "user", "-p", "pwd"])
+        self.assertIn("tokens disabled", self.output())
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_store_token(self):
+        """--token: checked with GET /user, stored with its login"""
+        self.answer(200, {"login": "user"})
+        auth_parser.main(["--token", self.token])
+        method, url, kwargs = self.call()
+        self.assertEqual(("get", rest.Api.url + "user"), (method, url))
+        self.assertEqual(rest.TokenAuth(self.token), kwargs["auth"])
+        self.assertEqual(f"token:user:{self.token}\n", self.rc_content())
+        self.assertIn("Written", self.output())
+
+    def test_store_not_a_token(self):
+        """--token with a value that is not a token: no request"""
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["--token", "password"])
+        self.assertIn("not an IoT-LAB token", self.output())
+        self.assertFalse(self.request.called)
+
+    def test_store_invalid_token(self):
+        self.answer(401, {"detail": "Invalid token"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["--token", self.token])
+        self.assertIn("Invalid token", self.output())
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_list_tokens(self):
+        """--list-tokens: the password asked, the login of the stored token"""
+        auth.write_token_file("user", self.token)
+        tokens = [{"jti": "jti1", "name": "laptop", "kind": "personal"}]
+        self.answer(200, tokens)
+        auth_parser.main(["--list-tokens"])
+        method, url, kwargs = self.call()
+        self.assertEqual(("get", rest.Api.url + "user/tokens"), (method, url))
+        self.assertEqual(HTTPBasicAuth("user", "prompted"), kwargs["auth"])
+        self.assertEqual(tokens, json.loads(self.output()))
+
+    def test_list_tokens_user(self):
+        """--list-tokens with -u/-p, no stored file"""
+        self.answer(200, [])
+        auth_parser.main(["--list-tokens", "-u", "other", "-p", "pwd"])
+        _, _, kwargs = self.call()
+        self.assertEqual(HTTPBasicAuth("other", "pwd"), kwargs["auth"])
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_list_tokens_no_login(self):
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["--list-tokens"])
+        self.assertIn("-u/--user", self.output())
+        self.assertFalse(self.request.called)
+
+    def test_revoke(self):
+        auth.write_token_file("user", self.token)
+        self.answer(204)
+        auth_parser.main(["--revoke", "jti1"])
+        method, url, kwargs = self.call()
+        self.assertEqual(("delete", rest.Api.url + "user/tokens/jti1"), (method, url))
+        self.assertEqual(HTTPBasicAuth("user", "prompted"), kwargs["auth"])
+        self.assertIn("Revoked", self.output())
+        self.assertTrue(os.path.exists(TEST_RC_FILE))
+
+    def test_logout(self):
+        """--logout: the stored token revokes itself, the file removed"""
+        auth.write_token_file("user", self.token)
+        self.answer(204)
+        auth_parser.main(["--logout"])
+        method, url, kwargs = self.call()
+        self.assertEqual(("delete", rest.Api.url + "auth/token"), (method, url))
+        self.assertEqual(rest.TokenAuth(self.token), kwargs["auth"])
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+        self.assertIn("Logged out", self.output())
+
+    def test_logout_invalid_token(self):
+        """A token already revoked or expired: the file removed anyway"""
+        auth.write_token_file("user", self.token)
+        self.answer(401, {"detail": "Invalid token"})
+        auth_parser.main(["--logout"])
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_logout_server_error(self):
+        """The token not revoked: the file kept"""
+        auth.write_token_file("user", self.token)
+        self.answer(500, {"detail": "error"})
+        with self.assertRaises(SystemExit):
+            auth_parser.main(["--logout"])
+        self.assertTrue(os.path.exists(TEST_RC_FILE))
+
+    def test_logout_old_file(self):
+        """An old password file: removed, no request"""
+        auth.write_password_file("user", "pwd")
+        auth_parser.main(["--logout"])
+        self.assertFalse(self.request.called)
+        self.assertFalse(os.path.exists(TEST_RC_FILE))
+
+    def test_logout_nothing_stored(self):
+        auth_parser.main(["--logout"])
+        self.assertFalse(self.request.called)
+        self.assertIn("No credentials stored", self.output())
+
+    def test_expiry_warning_on_list(self):
+        """The 30 days warning when the stored token is read"""
+        auth.write_token_file("user", make_token(sub="user", exp=int(time.time())))
+        self.answer(200, [])
+        auth_parser.main(["--list-tokens"])
+        self.assertIn("expire", self.stderr.getvalue())
+
+
+class TestDefaultTokenName(unittest.TestCase):
+    @patch("socket.getfqdn", return_value="grenoble.iot-lab.info")
+    @patch("socket.gethostname", return_value="grenoble")
+    def test_frontend(self, _hostname, _fqdn):
+        self.assertEqual("frontend grenoble", auth_parser.default_token_name())
+
+    @patch("socket.getfqdn", return_value="laptop.home")
+    @patch("socket.gethostname", return_value="laptop.home")
+    def test_laptop(self, _hostname, _fqdn):
+        self.assertEqual("laptop", auth_parser.default_token_name())
+
+    @patch("socket.getfqdn", return_value="localhost")
+    @patch("socket.gethostname", return_value="")
+    def test_no_hostname(self, _hostname, _fqdn):
+        self.assertEqual("iotlabcli", auth_parser.default_token_name())
 
 
 @patch("sys.stderr", sys.stdout)
 @patch("iotlabcli.auth.ssh_keys")
 @patch("iotlabcli.auth.add_ssh_key")
-@patch("iotlabcli.auth.write_password_file")
+@patch("iotlabcli.auth.write_token_file")
+@patch("iotlabcli.parser.auth.default_token_name", Mock(return_value="laptop"))
 class TestMainAuthParser(unittest.TestCase):
     @patch("getpass.getpass")
     def test_main(self, getpass_m, store_m, ssh_key_m, ssh_keys_m):
         """Test parser.auth.main function"""
-        store_m.return_value = "Written"
         getpass_m.return_value = "password2"
+        token = make_token(sub="super_user")
 
         with patch("iotlabcli.auth.Api") as api_class:
             api = api_class.return_value
-
-            api.check_credential.return_value = True
+            api.create_token.return_value = created(token)
 
             auth_parser.main(["-u", "super_user", "-p", "password"])
-            store_m.assert_called_with("super_user", "password")
+            api_class.assert_called_with("super_user", "password")
+            store_m.assert_called_with("super_user", token)
             self.assertFalse(getpass_m.called)
 
-            getpass_m.reset_mock()
-            store_m.reset_mock()
-            api.check_credential.return_value = False
-            self.assertRaises(SystemExit, auth_parser.main, ["-u", "super_user"])
-            self.assertTrue(getpass_m.called)
-            self.assertEqual(0, store_m.call_count)
-
-            # -u/--user is required
+            # nothing asked
             self.assertRaises(SystemExit, auth_parser.main, ["-p", "test"])
 
             # SSH key file
@@ -68,36 +320,29 @@ class TestMainAuthParser(unittest.TestCase):
             auth_parser.main(["--add-ssh-key", "--identity-file", "test"])
             ssh_key_m.assert_called_with("test")
 
-            # Add ssh key with -u/-p options but key is already set
+            # Add ssh key with -u/-p options but key is already set: the
+            # password used, the token may not have the ssh-keys:add scope
             ssh_key_m.reset_mock()
-            api.check_credential.return_value = True
-            store_m.return_value = "Written"
             ssh_key_m.side_effect = ValueError("key message")
             auth_parser.main(["-u", "super_user", "-p", "password", "--add-ssh-key"])
-            store_m.assert_called_with("super_user", "password")
-            ssh_key_m.assert_called_with(auth.IDENTITY_FILE)
+            store_m.assert_called_with("super_user", token)
+            ssh_key_m.assert_called_with(auth.IDENTITY_FILE, api=api)
 
             # List SSH keys
             auth_parser.main(["--list-ssh-key"])
             ssh_keys_m.assert_called_once()
 
             # List ssh key with -u/-p options
-            ssh_key_m.reset_mock()
             ssh_keys_m.reset_mock()
-            api.check_credential.return_value = True
-            store_m.return_value = "Written"
             auth_parser.main(["-u", "super_user", "-p", "password", "--list-ssh-keys"])
-            store_m.assert_called_with("super_user", "password")
-            ssh_keys_m.assert_called_once()
+            ssh_keys_m.assert_called_once_with(api=api)
 
     def test_main_exceptions(self, store_m, ssh_key_m, ssh_keys_m):
         """Test parser.auth.main error cases"""
-        # Replacing 'side_effect'
-        # pylint:disable=redefined-variable-type
         # pylint:disable=unused-argument
         with patch("iotlabcli.auth.Api") as api_class:
             api = api_class.return_value
-            api.check_credential.return_value = True
+            api.create_token.return_value = created(make_token())
 
             store_m.side_effect = IOError("message")
             self.assertRaises(

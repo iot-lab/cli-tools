@@ -22,21 +22,69 @@
 """Authentication parser"""
 
 import argparse
+import contextlib
 import getpass
+import re
+import socket
 import sys
 from argparse import ArgumentParser, RawTextHelpFormatter
+from collections.abc import Generator
 from typing import Any
+from urllib.error import HTTPError
 
 from iotlabcli import auth
-from iotlabcli.parser import common
+from iotlabcli.parser import common, help_msgs
 
 AUTH_PARSER = """
 
-iotlab-auth command-line store your credentials.
-It creates a file .iotlabrc in your home directory
-with username and password.
+iotlab-auth command-line stores your credentials.
+With your login and password, it creates a personal token of the
+IoT-LAB API and stores it in the file .iotlabrc of your home directory
+(never the password). The IOTLAB_TOKEN environment variable overrides
+this file.
 
 """
+
+DEFAULT_SCOPES = "read,experiments,profiles,firmwares,streaming"
+DEFAULT_EXPIRES = "1y"
+_EXPIRES = re.compile(r"7d|30d|90d|1y|never|\d{4}-\d{2}-\d{2}")
+WRONG_PASSWORD = "Wrong login:password"
+
+
+def scopes_list(value: str) -> list[str]:
+    """Comma separated scopes
+
+    >>> scopes_list("read, experiments")
+    ['read', 'experiments']
+    """
+    scopes = [scope.strip() for scope in value.split(",") if scope.strip()]
+    if not scopes:
+        raise argparse.ArgumentTypeError("no scope given")
+    return scopes
+
+
+def expires_value(value: str) -> str:
+    """7d, 30d, 90d, 1y, never or a YYYY-MM-DD date
+
+    >>> expires_value("30d")
+    '30d'
+    """
+    if not _EXPIRES.fullmatch(value):
+        raise argparse.ArgumentTypeError(
+            f"invalid value {value!r}: 7d, 30d, 90d, 1y, never or YYYY-MM-DD"
+        )
+    return value
+
+
+def default_token_name() -> str:
+    """Name of a new token: the host name, 'frontend <site>' on an SSH
+    frontend (<site>.<domain>)"""
+    host = socket.gethostname().split(".")[0]
+    if not host:
+        return "iotlabcli"
+    if socket.getfqdn() == f"{host}.{common.domain_dns()}":
+        return f"frontend {host}"
+    return host
 
 
 def parse_options() -> ArgumentParser:
@@ -47,6 +95,7 @@ def parse_options() -> ArgumentParser:
         parents=[parent_parser],
         formatter_class=RawTextHelpFormatter,
         description=AUTH_PARSER,
+        epilog=help_msgs.AUTH_EPILOG,
     )
 
     parser.add_argument(
@@ -70,38 +119,163 @@ def parse_options() -> ArgumentParser:
         action="store_true",
         help="list ssh keys configured on IoT-LAB account",
     )
+    _add_token_arguments(parser)
 
     return parser
+
+
+def _add_token_arguments(parser: ArgumentParser) -> None:
+    """Options of the personal tokens"""
+    group = parser.add_argument_group("Personal token")
+    group.add_argument("--name", help="name of the new token, default the host name")
+    group.add_argument(
+        "--scopes",
+        type=scopes_list,
+        default=scopes_list(DEFAULT_SCOPES),
+        help=f"comma separated scopes of the new token, default {DEFAULT_SCOPES}",
+    )
+    group.add_argument(
+        "--expires",
+        type=expires_value,
+        default=DEFAULT_EXPIRES,
+        help="expiry of the new token: 7d, 30d, 90d, 1y, YYYY-MM-DD or never,"
+        f" default {DEFAULT_EXPIRES}",
+    )
+    actions = group.add_mutually_exclusive_group()
+    actions.add_argument(
+        "--token",
+        dest="token_value",
+        metavar="TOKEN",
+        help="store a token created in the web portal",
+    )
+    actions.add_argument(
+        "--list-tokens",
+        action="store_true",
+        help="list your tokens (asks your password)",
+    )
+    actions.add_argument(
+        "--revoke", metavar="JTI", help="revoke a token by its id (asks your password)"
+    )
+    actions.add_argument(
+        "--logout",
+        action="store_true",
+        help="revoke the stored token and remove the credentials file",
+    )
+
+
+@contextlib.contextmanager
+def _http_errors(messages: dict[int, str]) -> Generator[None, None, None]:
+    """HTTP errors of the token requests as RuntimeError messages"""
+    try:
+        yield
+    except HTTPError as err:
+        if err.code == 429:
+            retry = (err.headers or {}).get("Retry-After", "60")
+            raise RuntimeError(f"Too many logins, retry in {retry} seconds")
+        if err.code in messages:
+            raise RuntimeError(messages[err.code])
+        raise
+
+
+def _create_token(opts: argparse.Namespace) -> str:
+    """A token created with the password and stored, never the password;
+    the ssh keys options use the password"""
+    password = opts.password or getpass.getpass()
+    api = auth.Api(opts.username, password)
+    request = {
+        "name": opts.name or default_token_name(),
+        "scopes": opts.scopes,
+        "expires": opts.expires,
+    }
+    messages = {
+        401: WRONG_PASSWORD,
+        404: "This IoT-LAB API has no personal tokens",
+    }
+    with _http_errors(messages):
+        token = api.create_token(request)["token"]
+    login = auth.token_claims(token).get("sub") or opts.username
+    auth.write_token_file(login, token)
+    if opts.list_keys:
+        auth.ssh_keys(api=api)
+    if opts.add_key:
+        try:
+            auth.add_ssh_key(opts.identity_file, api=api)
+        except ValueError as exc:
+            print(exc)
+    return "Written"
+
+
+def _store_token(token: str) -> str:
+    """A token made in the portal, checked with GET /user, then stored"""
+    if not auth.is_token(token):
+        raise ValueError("--token: not an IoT-LAB token")
+    with _http_errors({401: "Invalid token"}):
+        user = auth.Api(token=token).get_user()
+    login = user.get("login") or auth.token_claims(token).get("sub")
+    auth.write_token_file(login, token)
+    return "Written"
+
+
+def _manage_tokens(opts: argparse.Namespace) -> Any:
+    """List or revoke the tokens, with the password"""
+    login = opts.username or auth.get_user_credentials()[0]
+    if login is None:
+        raise RuntimeError("the following arguments are required: -u/--user")
+    api = auth.Api(login, opts.password or getpass.getpass())
+    messages = {401: WRONG_PASSWORD, 404: "Token not found"}
+    with _http_errors(messages):
+        if opts.revoke:
+            api.revoke_token(opts.revoke)
+            return "Revoked"
+        return api.get_tokens()
+
+
+def _logout() -> str:
+    """The stored token revokes itself, the file is removed; a token
+    already invalid (401) is removed too"""
+    _, password = auth.read_rc_file()
+    if password is None:
+        return "No credentials stored"
+    if isinstance(password, auth.Token):
+        _revoke_own_token(password)
+    auth.remove_rc_file()
+    return "Logged out"
+
+
+def _revoke_own_token(token: str) -> None:
+    """The token revokes itself; already invalid (401) is fine"""
+    try:
+        auth.Api(token=token).revoke_own_token()
+    except HTTPError as err:
+        if err.code != 401:
+            raise
+
+
+def _ssh_keys_only(opts: argparse.Namespace) -> Any:
+    """The ssh keys options with the stored credentials"""
+    if not opts.add_key and not opts.list_keys:
+        raise RuntimeError("the following arguments are required: -u/--user")
+    if opts.list_keys:
+        auth.ssh_keys()
+    if opts.add_key:
+        auth.add_ssh_key(opts.identity_file)
+        return "Key added"
+    return None
 
 
 def auth_parse_and_run(opts: argparse.Namespace) -> Any:  # noqa: C901
     """Parse namespace 'opts' object and execute requested command
     :returns: result object
     """
-
+    if opts.logout:
+        return _logout()
+    if opts.token_value:
+        return _store_token(opts.token_value)
+    if opts.list_tokens or opts.revoke:
+        return _manage_tokens(opts)
     if opts.username is None:
-        if not opts.add_key and not opts.list_keys:
-            raise RuntimeError("the following arguments are required: -u/--user")
-        if opts.list_keys:
-            auth.ssh_keys()
-        if opts.add_key:
-            auth.add_ssh_key(opts.identity_file)
-            return "Key added"
-        return None
-
-    password = opts.password or getpass.getpass()
-    if auth.check_user_credentials(opts.username, password):
-        auth.write_password_file(opts.username, password)
-        if opts.list_keys:
-            auth.ssh_keys()
-        if opts.add_key:
-            try:
-                auth.add_ssh_key(opts.identity_file)
-            except ValueError as exc:
-                print(exc)
-        return "Written"
-
-    raise RuntimeError("Wrong login:password")
+        return _ssh_keys_only(opts)
+    return _create_token(opts)
 
 
 def main(args: list[str] | None = None) -> None:
