@@ -53,8 +53,9 @@ Resources configuration sets configuration for given nodes which includes:
   node type. `oci:<reference>`: an OCI image of the user
   ([registry/]namespace/image[:tag], Docker Hub by default), built FROM the
   IoT-LAB open Linux image of the node type. A bare reference is read as
-  `oci:<reference>` (deprecated). The site boots its default image instead
-  when the image is too large.
+  `oci:<reference>` (deprecated): write `oci:<reference>` if your Docker
+  Hub repository is named `oci` or `yocto`. The site boots its default
+  image instead when the image is too large.
 * ... (maybe another one non documented here)
 
 Format:

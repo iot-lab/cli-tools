@@ -688,7 +688,8 @@ def _check_image(image: str) -> str:
     """Check the image association value and return it normalized.
 
     Values: 'default', 'yocto:<distro>', 'oci', 'oci:<reference>'. A bare OCI
-    reference is deprecated, it is read as 'oci:<reference>'.
+    reference is deprecated, it is read as 'oci:<reference>' (write
+    'oci:<reference>' if the Docker Hub repository is named oci or yocto).
 
     >>> _check_image("default")
     'default'
