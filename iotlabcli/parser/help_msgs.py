@@ -124,15 +124,31 @@ LOAD_EPILOG = """
 Examples:
     * load experiment :
         $ iotlab-experiment load -f 192.json
-        Note : by default firmwares are searched in the current directory
+        Note : firmwares and scripts are searched relative to the
+        directory of the description file
     * load experiment with firmware list and explicit path:
         $ iotlab-experiment load -f 192.json -l /home/cc2420.hex \
             -l ../cc1101.hex
+    * load a YAML description (needs PyYAML):
+        $ iotlab-experiment load -f recipes/rpl.yml
     * reload an experiment using load:
         $ iotlab-experiment get -i 192 -a
         $ tar -xzvf 192.tar.gz
-        $ cd 192
-        $ iotlab-experiment load -f 192.json
+        $ iotlab-experiment load -f 192/192.json
+"""
+
+CHECK_EPILOG = """
+
+Check an experiment description against its schema, and that its files
+exist, without submitting it (no request to the server).
+
+Examples:
+    * check a description saved with submit --print-json:
+        $ iotlab-experiment submit -d 20 -l grenoble,m3,1-5,tutorial.elf \
+            --print-json > test.json
+        $ iotlab-experiment check -f test.json
+    * check with an explicit firmware path:
+        $ iotlab-experiment check -f test.json -l ../build/tutorial.elf
 """
 
 RELOAD_EPILOG = """

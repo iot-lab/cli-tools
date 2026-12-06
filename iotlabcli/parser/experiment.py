@@ -21,6 +21,8 @@
 
 """Experiment parser"""
 
+# pylint: disable=too-many-lines
+
 import argparse
 import re
 import sys
@@ -29,7 +31,7 @@ from argparse import ArgumentParser, RawTextHelpFormatter
 from datetime import datetime
 from typing import Any
 
-from iotlabcli import auth, experiment, helpers, rest
+from iotlabcli import auth, experiment, helpers, recipe, rest
 from iotlabcli.parser import common, help_msgs
 
 EXPERIMENT_PARSER = """
@@ -192,27 +194,16 @@ def parse_options() -> ArgumentParser:
         formatter_class=RawTextHelpFormatter,
     )
 
-    load_parser.add_argument(
-        "-f",
-        "--file",
-        dest="path_file",
-        metavar="EXP_JSON",
-        required=True,
-        help="experiment path file",
-    )
+    _parser_add_recipe_arguments(load_parser)
 
-    _load_list_help = "file path for firmware/script/... if not in current directory."
-
-    load_parser.add_argument(
-        "-l",
-        "--list",
-        metavar="FILEPATH",
-        dest="files",
-        default=[],
-        type=(lambda s: s.split(",")),
-        action="append",
-        help=_load_list_help,
+    # ####### CHECK PARSER ###############
+    check_parser = subparsers.add_parser(
+        "check",
+        epilog=help_msgs.CHECK_EPILOG,
+        help="check an experiment description without submitting it",
+        formatter_class=RawTextHelpFormatter,
     )
+    _parser_add_recipe_arguments(check_parser)
 
     # ####### RELOAD PARSER ###############
     reload_parser = subparsers.add_parser(
@@ -279,6 +270,31 @@ def parse_options() -> ArgumentParser:
     return parser
 
 
+def _parser_add_recipe_arguments(subparser: Any) -> None:
+    """Add the '-f' recipe file and '-l' files path arguments of load/check."""
+    subparser.add_argument(
+        "-f",
+        "--file",
+        dest="path_file",
+        metavar="EXP_FILE",
+        required=True,
+        help="experiment description file, JSON or YAML (.yaml, .yml)",
+    )
+
+    subparser.add_argument(
+        "-l",
+        "--list",
+        metavar="FILEPATH",
+        dest="files",
+        default=[],
+        type=(lambda s: s.split(",")),
+        action="append",
+        help=(
+            "file path for firmware/script/... if not relative to the description file."
+        ),
+    )
+
+
 def parser_add_submit_subparser(subparsers: Any) -> None:
     """Add 'submit' subparser and return it."""
     submit_parser = subparsers.add_parser(
@@ -288,12 +304,20 @@ def parser_add_submit_subparser(subparsers: Any) -> None:
         formatter_class=RawTextHelpFormatter,
     )
 
-    submit_parser.add_argument(
+    print_group = submit_parser.add_mutually_exclusive_group()
+    print_group.add_argument(
         "-p",
         "--print",
+        "--print-json",
         dest="print_json",
         action="store_true",
-        help="print experiment submission",
+        help="print experiment submission (JSON) instead of submitting it",
+    )
+    print_group.add_argument(
+        "--print-yaml",
+        dest="print_yaml",
+        action="store_true",
+        help="print experiment submission as YAML (needs PyYAML)",
     )
 
     # General experiment configuration
@@ -834,13 +858,17 @@ def submit_experiment_parser(opts: argparse.Namespace) -> Any:
     user, passwd = auth.get_user_credentials(opts.username, opts.password)
     api = rest.Api(user, passwd)
 
+    if opts.print_yaml:
+        recipe.yaml_module()  # error before reading the files without PyYAML
+        opts.format = recipe.yaml_dumps
+
     return experiment.submit_experiment(
         api,
         opts.name,
         opts.duration,
         opts.nodes_list,
         opts.reservation,
-        opts.print_json,
+        opts.print_json or opts.print_yaml,
         opts.site_association,
     )
 
@@ -939,6 +967,12 @@ def load_experiment_parser(opts: argparse.Namespace) -> Any:
     return experiment.load_experiment(api, opts.path_file, files)
 
 
+def check_experiment_parser(opts: argparse.Namespace) -> Any:
+    """Parse namespace 'opts' object and execute requested 'check' command"""
+    files = helpers.flatten_list_list(opts.files)
+    return recipe.check(opts.path_file, files)
+
+
 def reload_experiment_parser(opts: argparse.Namespace) -> Any:
     """Parse namespace 'opts' object and execute requested 'reload' command."""
     user, passwd = auth.get_user_credentials(opts.username, opts.password)
@@ -983,6 +1017,7 @@ def experiment_parse_and_run(opts: argparse.Namespace) -> Any:
         "stop": stop_experiment_parser,
         "get": get_experiment_parser,
         "load": load_experiment_parser,
+        "check": check_experiment_parser,
         "reload": reload_experiment_parser,
         "info": info_experiment_parser,
         "wait": wait_experiment_parser,

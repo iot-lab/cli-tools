@@ -1,8 +1,8 @@
 Changelog
 =========
 
-3.5.0 (not released)
---------------------
+3.5.0 (unreleased)
+------------------
 
 - iotlab-auth: personal tokens of the REST API 2.1.0. ``-u`` creates a
   token with the password and stores it in ~/.iotlabrc instead of the
@@ -16,6 +16,16 @@ Changelog
   auth.get_api_auth and auth.auth_header for the other tools
 - a warning (on a terminal, once) when the stored token expires within
   30 days
+- iotlab-experiment check -f <file>: checks an experiment description (a
+  recipe) against its JSON schema, iotlabcli/schemas/experiment.schema.json,
+  and that its files exist, without submitting it
+- iotlab-experiment load: the description is checked before its submission;
+  firmwares and scripts are searched relative to the description file (the
+  current directory when the file is in it, as before; -l still overrides);
+  firmware and script names may be paths, submitted by their basename
+- iotlab-experiment submit: --print-json, the same as -p/--print;
+  --print-yaml and YAML descriptions (.yaml, .yml) for load and check when
+  PyYAML is installed
 
 3.4.0
 -----

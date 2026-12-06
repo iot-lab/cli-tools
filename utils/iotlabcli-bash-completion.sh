@@ -56,7 +56,7 @@ _iotlab_experiment() {
                 ;;
             *)
                 # Complete with a command name
-                COMPREPLY=($(compgen -W 'submit script stop get load reload info wait' -- "$cur"))
+                COMPREPLY=($(compgen -W 'submit script stop get load check reload info wait' -- "$cur"))
                 return 0
                 ;;
         esac
@@ -76,7 +76,7 @@ _iotlab_experiment() {
                     _iotlab_site_scripts
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -p --print -n --name -d --duration -r --reservation -l --list -s --site-association --help-list --help-site-association' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help -p --print --print-json --print-yaml -n --name -d --duration -r --reservation -l --list -s --site-association --help-list --help-site-association' -- "$cur" ))
             esac
             ;;
         script)
@@ -119,10 +119,10 @@ _iotlab_experiment() {
                     COMPREPLY=($(compgen -W '-h --help -i --id -n --nodes -ni --nodes-id -p --print -a --archive -l --list --offset --limit --state -e --experiments --active' -- "$cur" ))
             esac
             ;;
-        load)
+        load|check)
             case "$prev" in
                 -f|--file)
-                    _filedir json
+                    _filedir '@(json|yaml|yml)'
                     ;;
                 -l|--list)
                     _filedir
@@ -321,10 +321,10 @@ _iotlab_profile() {
                     COMPREPLY=($(compgen -W '-h --help --n --name -l --list --archi' -- "$cur" ))
             esac
             ;;
-        load)
+        load|check)
             case "$prev" in
                 -f|--file)
-                    _filedir json
+                    _filedir '@(json|yaml|yml)'
                     ;;
                 *)
                     COMPREPLY=($(compgen -W '-h --help -f --file' -- "$cur" ))

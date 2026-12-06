@@ -1,0 +1,168 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com/iot-lab/cli-tools/master/iotlabcli/schemas/experiment.schema.json",
+    "title": "IoT-LAB experiment description",
+    "description": "Experiment recipe read by 'iotlab-experiment load' and 'iotlab-experiment check', as printed by 'iotlab-experiment submit --print-json'. Firmware and script names may be paths relative to the recipe file.",
+    "type": "object",
+    "required": ["duration", "type", "nodes"],
+    "additionalProperties": false,
+    "properties": {
+        "name": {
+            "description": "Experiment name",
+            "type": ["string", "null"],
+            "pattern": "^[0-9A-Za-z_-]*$",
+            "x-error": "letters, digits, '_' and '-' only"
+        },
+        "duration": {
+            "description": "Duration in minutes",
+            "type": "integer",
+            "minimum": 1
+        },
+        "reservation": {
+            "description": "Start time, seconds since 1970-01-01 00:00:00 UTC, null for as soon as possible",
+            "type": ["integer", "null"],
+            "minimum": 0
+        },
+        "type": {
+            "description": "physical: nodes by address, alias: a number of nodes by site and architecture",
+            "enum": ["physical", "alias"]
+        },
+        "nodes": {
+            "description": "Node addresses (physical) or alias selections (alias)",
+            "type": "array",
+            "minItems": 1
+        },
+        "firmwareassociations": {
+            "description": "Firmware flashed on nodes, name of the file (a path relative to the recipe file is accepted)",
+            "type": ["array", "null"],
+            "items": {"$ref": "#/$defs/firmwareAssociation"}
+        },
+        "profileassociations": {
+            "description": "Monitoring profile set on nodes",
+            "type": ["array", "null"],
+            "items": {"$ref": "#/$defs/profileAssociation"}
+        },
+        "associations": {
+            "description": "Other node associations by kind, e.g. image: [{imagename, nodes}]",
+            "type": ["object", "null"],
+            "additionalProperties": {
+                "type": "array",
+                "items": {"$ref": "#/$defs/namedNodesAssociation"}
+            }
+        },
+        "siteassociations": {
+            "description": "Site associations by kind: script and scriptconfig run on the SSH frontend of the sites",
+            "type": ["object", "null"],
+            "additionalProperties": {
+                "type": "array",
+                "items": {"$ref": "#/$defs/namedSitesAssociation"}
+            }
+        },
+        "profiles": {
+            "description": "Profiles given inline, by name, as returned by the server",
+            "type": ["object", "null"]
+        },
+        "mobilities": {
+            "description": "Kept for compatibility, not used",
+            "type": ["array", "object", "null"]
+        }
+    },
+    "if": {
+        "properties": {"type": {"const": "alias"}},
+        "required": ["type"]
+    },
+    "then": {
+        "properties": {"nodes": {"items": {"$ref": "#/$defs/aliasNodes"}}}
+    },
+    "else": {
+        "properties": {"nodes": {"items": {"$ref": "#/$defs/nodeAddress"}}}
+    },
+    "$defs": {
+        "nodeAddress": {
+            "type": "string",
+            "pattern": "^[0-9A-Za-z_-]+-[0-9]+\\.[0-9A-Za-z_.-]+$",
+            "x-error": "a node address such as m3-1.grenoble.iot-lab.info"
+        },
+        "nodeRef": {
+            "description": "Node address (physical) or alias (alias)",
+            "type": ["string", "integer"]
+        },
+        "fileName": {
+            "type": "string",
+            "pattern": "^(.*/)?[0-9A-Za-z_-]+(\\.[0-9A-Za-z_-]+)?$",
+            "x-error": "a file name of letters, digits, '_' and '-' with one extension at most, e.g. tutorial_m3.elf"
+        },
+        "aliasNodes": {
+            "type": "object",
+            "required": ["alias", "nbnodes", "properties"],
+            "additionalProperties": false,
+            "properties": {
+                "alias": {"$ref": "#/$defs/nodeRef"},
+                "nbnodes": {"type": "integer", "minimum": 1},
+                "properties": {
+                    "type": "object",
+                    "required": ["archi", "site"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "archi": {
+                            "type": "string",
+                            "pattern": "^[0-9a-z_-]+:[0-9a-z_-]+$",
+                            "x-error": "archi:radio, e.g. m3:at86rf231"
+                        },
+                        "site": {"type": "string", "minLength": 1},
+                        "mobile": {"type": "boolean"}
+                    }
+                }
+            }
+        },
+        "nodesList": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"$ref": "#/$defs/nodeRef"}
+        },
+        "firmwareAssociation": {
+            "type": "object",
+            "required": ["firmwarename", "nodes"],
+            "additionalProperties": false,
+            "properties": {
+                "firmwarename": {"$ref": "#/$defs/fileName"},
+                "nodes": {"$ref": "#/$defs/nodesList"}
+            }
+        },
+        "profileAssociation": {
+            "type": "object",
+            "required": ["profilename", "nodes"],
+            "additionalProperties": false,
+            "properties": {
+                "profilename": {
+                    "type": "string",
+                    "pattern": "^[0-9A-Za-z_-]+$",
+                    "x-error": "letters, digits, '_' and '-' only"
+                },
+                "nodes": {"$ref": "#/$defs/nodesList"}
+            }
+        },
+        "namedNodesAssociation": {
+            "description": "{<kind>name: value, nodes: [...]}, e.g. {imagename: ..., nodes: [...]}",
+            "type": "object",
+            "required": ["nodes"],
+            "properties": {
+                "nodes": {"$ref": "#/$defs/nodesList"}
+            },
+            "additionalProperties": {"type": "string"}
+        },
+        "namedSitesAssociation": {
+            "description": "{<kind>name: value, sites: [...]}, e.g. {scriptname: script.sh, sites: [grenoble]}",
+            "type": "object",
+            "required": ["sites"],
+            "properties": {
+                "sites": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string", "minLength": 1}
+                }
+            },
+            "additionalProperties": {"type": "string"}
+        }
+    }
+}

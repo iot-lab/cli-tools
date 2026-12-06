@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -37,7 +36,7 @@ except ImportError:  # pragma: no cover
     # pylint: disable=import-error,no-name-in-module
     import collections
 
-from iotlabcli import helpers
+from iotlabcli import helpers, recipe
 from iotlabcli.associations import AssociationsMap, associationsmapdict_from_dict
 
 # static name for experiment file : rename by server-rest
@@ -160,60 +159,33 @@ def load_experiment(
 ) -> Any:
     """Load and submit user experiment description with firmware(s)
 
-    Firmwares and scripts required for experiment will be loaded from
-    current directory, except if their path is given in files_list
+    The description is JSON, or YAML for a .yaml or .yml file (needs PyYAML).
+    Firmwares and scripts required for experiment are loaded from their path
+    relative to the description file (the current directory when the file is
+    in it), except if their path is given in files_list
 
     :param api: API Rest api object
-    :param exp_desc_path: path to experiment json description file
+    :param exp_desc_path: path to experiment description file
     :param files_list: list of files path
     """
 
-    # 1. load experiment description
-    exp_dict = json.loads(helpers.read_file(exp_desc_path))
-    experiment = _Experiment.from_dict(exp_dict)
+    # 1. load and check experiment description
+    exp_dict = recipe.read(exp_desc_path)
+    recipe.raise_on_errors(exp_desc_path, recipe.validate(exp_dict))
+    recipe.normalize(exp_dict)
 
-    # 2. List files and update path with provided path
-    files = _files_with_filespath(experiment.filenames(), files_list)
+    # 2. Find the files, relative to the description or given in files_list
+    names = [name for _, name in recipe.file_references(exp_dict)]
+    files = recipe.resolve_files(names, exp_desc_path, files_list)
 
-    # Construct experiment files
+    # 3. Add the files, the description names them as they are submitted
     exp_files = helpers.FilesDict()
+    submitted = {name: exp_files.add_file(path) for name, path in files.items()}
+    recipe.rename_files(exp_dict, submitted)
+
+    experiment = _Experiment.from_dict(exp_dict)
     exp_files[EXP_FILENAME] = helpers.json_dumps(experiment)
-    for exp_file in files:
-        exp_files.add_file(exp_file)
     return api.submit_experiment(exp_files)
-
-
-def _files_with_filespath(files: list[str], filespath: Sequence[str]) -> list[str]:
-    """Return `files` updated with `filespath`.
-
-    Return a `files` list with path taken from `filespath` if basename
-    matches one in `files`.
-
-    >>> _files_with_filespath(['a', 'b', 'c', 'a'], ['dir/c', 'dir/a'])
-    ['b', 'dir/a', 'dir/c']
-
-    >>> _files_with_filespath(['a', 'b', 'c', 'a'], [])
-    ['a', 'b', 'c']
-
-    >>> _files_with_filespath(['a', 'b'], ['dir/a', 'dir/c'])
-    Traceback (most recent call last):
-    ...
-    ValueError: Filespath ['dir/c'] not in files list ['a', 'b']
-    """
-    # Change filespath to a dict by basename
-    filespathdict = {basename(f): f for f in filespath}
-
-    # Update to full filepath if provided
-    updatedfiles = [filespathdict.pop(f, f) for f in set(files)]
-
-    # Error if there are remaining files in filespath
-    if filespathdict:
-        raise ValueError(
-            f"Filespath {list(filespathdict.values())} not in "
-            f"files list {sorted(set(files))}"
-        )
-
-    return sorted(updatedfiles)
 
 
 def reload_experiment(
@@ -746,19 +718,6 @@ class _Experiment:  # pylint:disable=too-many-instance-attributes
             "alias": self.set_alias_nodes,
         }
         return _register_fct_dict[self.type]
-
-    def filenames(self):
-        """Extract list of filenames required."""
-        # No need to check nodes associations if there is only 'firmware'
-        assert NODES_ASSOCIATIONS_FILE_ASSOCS == ("firmware",)
-
-        files = []
-        # Handle None attributes
-        files += (self.firmwareassociations or {}).keys()
-        for assoctype in SITE_ASSOCIATIONS_FILE_ASSOCS:
-            files += (self.siteassociations or {}).get(assoctype, {}).keys()
-
-        return files
 
 
 def setattr_if_none(obj: Any, attr: str, default: Any) -> Any:
