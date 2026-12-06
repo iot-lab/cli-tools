@@ -70,3 +70,11 @@ class TestMainStatusParser(MainMock):
         status_command.reset_mock()
         self.assertRaises(SystemExit, status_parser.main, ["--images"])
         status_command.assert_not_called()
+
+        for selection in (["--archi", "a8"], ["--state", "Alive"]):
+            self.assertRaises(
+                SystemExit,
+                status_parser.main,
+                ["--images", "--site", "grenoble"] + selection,
+            )
+        status_command.assert_not_called()

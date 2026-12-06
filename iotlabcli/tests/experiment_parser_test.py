@@ -678,6 +678,20 @@ class TestAssociationParser(unittest.TestCase):
             experiment_parser._check_image("oci:jdoe/img:1")
         self.assertEqual("", err.getvalue())
 
+    def test_default_image_no_warning(self):
+        """'default' is kept as is, without warning."""
+        with patch("sys.stderr", new_callable=StringIO) as err:
+            self.assertEqual("default", experiment_parser._check_image("default"))
+        self.assertEqual("", err.getvalue())
+
+    def test_invalid_image_message(self):
+        """The message names the accepted values, the value is cut."""
+        with self.assertRaises(ValueError) as ctx:
+            experiment_parser._check_image("A" * 300)
+        message = str(ctx.exception)
+        self.assertIn("expected yocto:<distro>, oci or oci:<reference>", message)
+        self.assertLess(len(message), 200)
+
     def test_image_assoc(self):
         """Image association: OCI image reference."""
         self._assert_assoc(
@@ -690,6 +704,7 @@ class TestAssociationParser(unittest.TestCase):
         )
         self._assert_assoc(["", "image=yocto:dunfell"], {"image": "yocto:dunfell"})
         self._assert_assoc(["", "image=oci"], {"image": "oci"})
+        self._assert_assoc(["", "image=default"], {"image": "default"})
         self._assert_assoc(
             ["", "image=oci:docker.io/jdoe/x:1"],
             {"image": "oci:docker.io/jdoe/x:1"},

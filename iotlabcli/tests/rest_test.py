@@ -294,6 +294,8 @@ class TestGetSiteYocto(unittest.TestCase):
         api = rest.Api(None, None)
         self.assertEqual(_method.return_value, api.get_site_yocto("grenoble"))
         _method.assert_called_with("sites/grenoble/yocto")
+        api.get_site_yocto("../x?y")
+        _method.assert_called_with("sites/..%2Fx%3Fy/yocto")
 
 
 class TestGetCircuitsSelection(unittest.TestCase):

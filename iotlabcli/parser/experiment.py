@@ -687,8 +687,11 @@ YOCTO_DISTRO_RE = re.compile(r"^[a-z][a-z0-9]*$")
 def _check_image(image: str) -> str:
     """Check the image association value and return it normalized.
 
-    Values: 'yocto:<distro>', 'oci', 'oci:<reference>'. A bare OCI reference
-    is deprecated, it is read as 'oci:<reference>'.
+    Values: 'default', 'yocto:<distro>', 'oci', 'oci:<reference>'. A bare OCI
+    reference is deprecated, it is read as 'oci:<reference>'.
+
+    >>> _check_image("default")
+    'default'
 
     >>> _check_image("yocto:dunfell")
     'yocto:dunfell'
@@ -698,22 +701,31 @@ def _check_image(image: str) -> str:
     'oci:docker.io/jdoe/orin-ros:1.0'
     >>> _check_image("yocto:")
     Traceback (most recent call last):
-    ValueError: Invalid image 'yocto:', expected yocto:<distro>
-    >>> _check_image("jdoe/Image")
+    ValueError: Invalid image 'yocto:', expected yocto:<distro>, oci or oci:<reference>
+    >>> _check_image("Bad")
     Traceback (most recent call last):
-    ValueError: Invalid image 'jdoe/Image', expected [registry/]namespace/image[:tag]
+    ValueError: Invalid image 'Bad', expected yocto:<distro>, oci or oci:<reference>
     """
-    if image == "oci":
+    if image in ("default", "oci"):
         return image
     if image.startswith("yocto:"):
         return _check_yocto_image(image)
     return _check_oci_image(image)
 
 
+IMAGE_EXPECTED = "yocto:<distro>, oci or oci:<reference>"
+
+
+def _invalid_image(image: str) -> ValueError:
+    """Error for an invalid image value, the value cut to 100 characters."""
+    shown = image if len(image) <= 100 else image[:100] + "..."
+    return ValueError(f"Invalid image {shown!r}, expected {IMAGE_EXPECTED}")
+
+
 def _check_yocto_image(image: str) -> str:
     """Check a 'yocto:<distro>' image value."""
     if not YOCTO_DISTRO_RE.match(image[len("yocto:") :]):
-        raise ValueError(f"Invalid image {image!r}, expected yocto:<distro>")
+        raise _invalid_image(image)
     return image
 
 
@@ -722,8 +734,7 @@ def _check_oci_image(image: str) -> str:
     bare = not image.startswith("oci:")
     reference = image if bare else image[len("oci:") :]
     if len(reference) > 255 or not IMAGE_NAME_RE.match(reference):
-        expected = "[registry/]namespace/image[:tag]"
-        raise ValueError(f"Invalid image {image!r}, expected {expected}")
+        raise _invalid_image(image)
     if bare:
         print(
             f"Warning: image={image} is deprecated, use image=oci:{image}",

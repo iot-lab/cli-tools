@@ -48,7 +48,7 @@ Resources configuration sets configuration for given nodes which includes:
 * profile
 * mobility
 * image: image booted by the open Linux nodes. Nothing: the default image of
-  the node type. `yocto:<distro>`: a Yocto image of the site (see
+  the node type, also written `default`. `yocto:<distro>`: a Yocto image of the site (see
   `iotlab-status --images --site <site>`). `oci`: the OCI image of the
   node type. `oci:<reference>`: an OCI image of the user
   ([registry/]namespace/image[:tag], Docker Hub by default), built FROM the

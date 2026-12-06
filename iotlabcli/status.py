@@ -24,7 +24,9 @@
 from typing import Any
 
 
-def status_command(api: Any, command: str, **selections: str) -> Any:
+def status_command(  # noqa: C901
+    api: Any, command: str, **selections: str
+) -> Any:
     """Launch testbed status commands
 
     :param api: API Rest api object
@@ -33,9 +35,13 @@ def status_command(api: Any, command: str, **selections: str) -> Any:
     """
     assert command in ("sites", "nodes", "nodes-ids", "experiments", "images")
     if command == "images":
-        return api.get_site_yocto(selections["site"])
-    if command in ("nodes", "nodes-ids"):
-        return api.get_nodes(list_id=command == "nodes-ids", **selections)
-    if command == "experiments":
-        return api.get_running_experiments()
-    return api.get_sites_details()
+        result = api.get_site_yocto(selections["site"])
+    elif command == "experiments":
+        result = api.get_running_experiments()
+    elif command == "sites":
+        result = api.get_sites_details()
+    elif command == "nodes":
+        result = api.get_nodes(**selections)
+    else:
+        result = api.get_nodes(list_id=True, **selections)
+    return result

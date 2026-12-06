@@ -40,7 +40,7 @@ from iotlabcli import helpers
 # pylint: disable=wrong-import-order
 try:  # pragma: no cover
     from urllib.error import HTTPError
-    from urllib.parse import urlencode, urljoin
+    from urllib.parse import quote, urlencode, urljoin
 except ImportError:  # pragma: no cover
     # pylint: disable=import-error,no-name-in-module,ungrouped-imports
     from urllib import urlencode
@@ -136,7 +136,7 @@ class Api:  # pylint:disable=too-many-public-methods
 
     def get_site_yocto(self, site: str) -> Any:
         """Get the Yocto distros a site offers, per architecture"""
-        return self.method(f"sites/{site}/yocto")
+        return self.method(f"sites/{quote(site, safe='')}/yocto")
 
     def get_nodes(
         self, list_id: bool = False, site: str | None = None, **selections: str

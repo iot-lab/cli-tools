@@ -119,7 +119,7 @@ def parse_options() -> ArgumentParser:
         action="append",
         dest="nodes_selection",
         type=lambda x: ("site", x),
-        help="testbed nodes list filter by site",
+        help="testbed nodes list filter by site, site of --images",
     )
     parser.add_argument(
         "--archi",
@@ -146,6 +146,8 @@ def status_parse_and_run(opts: argparse.Namespace) -> Any:
     selection = dict(opts.nodes_selection or ())
     if opts.command == "images" and "site" not in selection:
         raise ValueError("--images needs --site")
+    if opts.command == "images" and set(selection) != {"site"}:
+        raise ValueError("--images accepts --site only")
     return iotlabcli.status.status_command(api, opts.command, **selection)
 
 
