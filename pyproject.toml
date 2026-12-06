@@ -21,6 +21,7 @@ classifiers = [
 dependencies = [
     "requests>2.4.2",
     "jmespath",
+    "PyYAML",
 ]
 
 [project.optional-dependencies]

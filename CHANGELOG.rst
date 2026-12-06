@@ -23,9 +23,14 @@ Changelog
   firmwares and scripts are searched relative to the description file (the
   current directory when the file is in it, as before; -l still overrides);
   firmware and script names may be paths, submitted by their basename
-- iotlab-experiment submit: --print-json, the same as -p/--print;
-  --print-yaml and YAML descriptions (.yaml, .yml) for load and check when
-  PyYAML is installed
+- recipe format: name, duration, start, nodes entries (site/archi/ids or
+  alias/archi/site), firmwares, profiles, images, scripts and the other
+  associations by entry number; schema
+  iotlabcli/schemas/experiment-recipe.schema.json; load and check read a
+  recipe or the API description, in JSON or YAML (.yaml, .yml)
+- iotlab-experiment submit: --print-yaml prints a YAML recipe, --print-json
+  is the same as -p/--print (the API description)
+- PyYAML is a new dependency
 
 3.4.0
 -----

@@ -129,8 +129,21 @@ Examples:
     * load experiment with firmware list and explicit path:
         $ iotlab-experiment load -f 192.json -l /home/cc2420.hex \
             -l ../cc1101.hex
-    * load a YAML description (needs PyYAML):
+    * load a recipe, JSON or YAML:
         $ iotlab-experiment load -f recipes/rpl.yml
+        where recipes/rpl.yml is:
+            name: rpl
+            duration: 30
+            nodes:
+              - alias: 10
+                archi: m3:at86rf231
+                site: grenoble
+            firmwares:
+              - file: build/rpl-node.elf
+                nodes: [1]
+    * save a recipe:
+        $ iotlab-experiment submit -d 20 -l grenoble,m3,1-5,tutorial.elf \
+            --print-yaml > recipe.yml
     * reload an experiment using load:
         $ iotlab-experiment get -i 192 -a
         $ tar -xzvf 192.tar.gz

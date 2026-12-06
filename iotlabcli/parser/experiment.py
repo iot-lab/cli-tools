@@ -317,7 +317,7 @@ def parser_add_submit_subparser(subparsers: Any) -> None:
         "--print-yaml",
         dest="print_yaml",
         action="store_true",
-        help="print experiment submission as YAML (needs PyYAML)",
+        help="print experiment submission as a YAML recipe instead of submitting it",
     )
 
     # General experiment configuration
@@ -859,7 +859,6 @@ def submit_experiment_parser(opts: argparse.Namespace) -> Any:
     api = rest.Api(user, passwd)
 
     if opts.print_yaml:
-        recipe.yaml_module()  # error before reading the files without PyYAML
         opts.format = recipe.yaml_dumps
 
     return experiment.submit_experiment(

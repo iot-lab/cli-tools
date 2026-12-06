@@ -159,7 +159,8 @@ def load_experiment(
 ) -> Any:
     """Load and submit user experiment description with firmware(s)
 
-    The description is JSON, or YAML for a .yaml or .yml file (needs PyYAML).
+    The description is a recipe or the API description, in JSON, or YAML
+    for a .yaml or .yml file.
     Firmwares and scripts required for experiment are loaded from their path
     relative to the description file (the current directory when the file is
     in it), except if their path is given in files_list
@@ -169,9 +170,8 @@ def load_experiment(
     :param files_list: list of files path
     """
 
-    # 1. load and check experiment description
-    exp_dict = recipe.read(exp_desc_path)
-    recipe.raise_on_errors(exp_desc_path, recipe.validate(exp_dict))
+    # 1. load and check experiment description, a recipe or the API JSON
+    exp_dict = recipe.load(exp_desc_path)
     recipe.normalize(exp_dict)
 
     # 2. Find the files, relative to the description or given in files_list

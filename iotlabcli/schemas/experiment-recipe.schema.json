@@ -1,0 +1,169 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com/iot-lab/cli-tools/master/iotlabcli/schemas/experiment-recipe.schema.json",
+    "title": "IoT-LAB experiment recipe",
+    "description": "Experiment recipe read by 'iotlab-experiment load' and 'iotlab-experiment check', as printed by 'iotlab-experiment submit --print-yaml'. Files are paths relative to the recipe file. Nodes of the associations: the number of an entry of 'nodes' (from 1), or, in a physical experiment, 'site,archi,ids' (grenoble,m3,1-3) or a node address.",
+    "type": "object",
+    "required": ["duration", "nodes"],
+    "additionalProperties": false,
+    "properties": {
+        "name": {
+            "description": "Experiment name",
+            "type": "string",
+            "pattern": "^[0-9A-Za-z_-]*$",
+            "x-error": "letters, digits, '_' and '-' only"
+        },
+        "duration": {
+            "description": "Duration in minutes",
+            "type": "integer",
+            "minimum": 1
+        },
+        "start": {
+            "description": "Start time, seconds since 1970-01-01 00:00:00 UTC; absent for as soon as possible",
+            "type": "integer",
+            "minimum": 0
+        },
+        "nodes": {
+            "description": "Entries of nodes: site/archi/ids (physical) or alias/archi/site (a number of nodes chosen by the testbed); all physical or all alias",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "if": {"type": "object", "required": ["alias"]},
+                "then": {"$ref": "#/$defs/aliasEntry"},
+                "else": {"$ref": "#/$defs/physicalEntry"}
+            }
+        },
+        "firmwares": {
+            "description": "Firmware flashed on nodes",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["file", "nodes"],
+                "additionalProperties": false,
+                "properties": {
+                    "file": {"$ref": "#/$defs/file"},
+                    "nodes": {"$ref": "#/$defs/nodeRefs"}
+                }
+            }
+        },
+        "profiles": {
+            "description": "Monitoring profile of the account set on nodes",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["name", "nodes"],
+                "additionalProperties": false,
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "pattern": "^[0-9A-Za-z_-]+$",
+                        "x-error": "letters, digits, '_' and '-' only"
+                    },
+                    "nodes": {"$ref": "#/$defs/nodeRefs"}
+                }
+            }
+        },
+        "images": {
+            "description": "Linux image booted by open Linux nodes",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["image", "nodes"],
+                "additionalProperties": false,
+                "properties": {
+                    "image": {"type": "string", "minLength": 1},
+                    "nodes": {"$ref": "#/$defs/nodeRefs"}
+                }
+            }
+        },
+        "scripts": {
+            "description": "Script run on the SSH frontend of sites, with its optional configuration file",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["file", "sites"],
+                "additionalProperties": false,
+                "properties": {
+                    "file": {"$ref": "#/$defs/file"},
+                    "config": {"$ref": "#/$defs/file"},
+                    "sites": {"$ref": "#/$defs/sites"}
+                }
+            }
+        },
+        "associations": {
+            "description": "Other associations of the API, of nodes or of sites, e.g. {kind: mobility, value: circuit, nodes: [1]}",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["kind", "value"],
+                "additionalProperties": false,
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$",
+                        "x-error": "lowercase letters, digits and '_'"
+                    },
+                    "value": {"type": "string", "minLength": 1},
+                    "nodes": {"$ref": "#/$defs/nodeRefs"},
+                    "sites": {"$ref": "#/$defs/sites"}
+                }
+            }
+        }
+    },
+    "$defs": {
+        "physicalEntry": {
+            "type": "object",
+            "required": ["site", "archi", "ids"],
+            "additionalProperties": false,
+            "properties": {
+                "site": {"type": "string", "minLength": 1},
+                "archi": {
+                    "type": "string",
+                    "pattern": "^[0-9a-z_-]+$",
+                    "x-error": "the node type of the node addresses, e.g. m3, a8"
+                },
+                "ids": {
+                    "description": "Node numbers: 3, or 1-5+8",
+                    "type": ["integer", "string"],
+                    "pattern": "^[0-9]+(-[0-9]+)?(\\+[0-9]+(-[0-9]+)?)*$",
+                    "x-error": "node numbers such as 1-5+8"
+                }
+            }
+        },
+        "aliasEntry": {
+            "type": "object",
+            "required": ["alias", "archi", "site"],
+            "additionalProperties": false,
+            "properties": {
+                "alias": {"description": "Number of nodes", "type": "integer", "minimum": 1},
+                "archi": {
+                    "type": "string",
+                    "pattern": "^[0-9a-z_-]+:[0-9a-z_-]+$",
+                    "x-error": "archi:radio, e.g. m3:at86rf231"
+                },
+                "site": {"type": "string", "minLength": 1},
+                "mobile": {"type": "boolean"}
+            }
+        },
+        "nodeRefs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "description": "Number of an entry of nodes (from 1), 'site,archi,ids' or a node address",
+                "type": ["integer", "string"],
+                "minimum": 1,
+                "minLength": 1
+            }
+        },
+        "file": {
+            "type": "string",
+            "pattern": "^(.*/)?[0-9A-Za-z_-]+(\\.[0-9A-Za-z_-]+)?$",
+            "x-error": "a file name of letters, digits, '_' and '-' with one extension at most, e.g. tutorial_m3.elf"
+        },
+        "sites": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+        }
+    }
+}

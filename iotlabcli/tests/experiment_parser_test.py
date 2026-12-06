@@ -494,30 +494,19 @@ class TestMainInfoParser(MainMock):
     @patch("iotlabcli.experiment.submit_experiment")
     def test_main_submit_print_options(self, submit_exp):
         """--print-json alias of -p, --print-yaml"""
-        submit_exp.return_value = {"duration": 20}
+        submit_exp.return_value = {"duration": 20, "type": "physical", "nodes": []}
         nodes = [experiment.exp_resources(["m3-1.grenoble.iot-lab.info"])]
         experiment_parser.main(
             ["submit", "--print-json", "-d", "20", "-l", "grenoble,m3,1"]
         )
         submit_exp.assert_called_with(self.api, None, 20, nodes, None, True, None)
 
-        with patch.dict("sys.modules", {"yaml": None}):
-            with patch("sys.stderr", new_callable=StringIO) as stderr:
-                self.assertRaises(
-                    SystemExit,
-                    experiment_parser.main,
-                    ["submit", "--print-yaml", "-d", "20", "-l", "grenoble,m3,1"],
-                )
-        self.assertIn("pip install iotlabcli[yaml]", stderr.getvalue())
-
-        with patch("iotlabcli.recipe.yaml_module"):
-            with patch("iotlabcli.recipe.yaml_dumps", return_value="duration: 20"):
-                with patch("sys.stdout", new_callable=StringIO) as stdout:
-                    experiment_parser.main(
-                        ["submit", "--print-yaml", "-d", "20", "-l", "grenoble,m3,1"]
-                    )
+        with patch("sys.stdout", new_callable=StringIO) as stdout:
+            experiment_parser.main(
+                ["submit", "--print-yaml", "-d", "20", "-l", "grenoble,m3,1"]
+            )
         submit_exp.assert_called_with(self.api, None, 20, nodes, None, True, None)
-        self.assertEqual("duration: 20\n", stdout.getvalue())
+        self.assertEqual("duration: 20\nnodes: []\n", stdout.getvalue())
 
         self.assertRaises(
             SystemExit,

@@ -22,11 +22,13 @@
 
 """Experiment recipes: an experiment described in a file, JSON or YAML.
 
-The description is the one sent to the REST API (see
-``iotlab-experiment submit --print-json``), checked against the JSON schema
-shipped in ``iotlabcli/schemas/experiment.schema.json`` by a small checker
-that walks the schema (no ``jsonschema`` dependency), then by checks the
-schema cannot express (nodes of the associations, field names).
+Two formats: the recipe format (see recipe_format.py, schema
+``iotlabcli/schemas/experiment-recipe.schema.json``), or the description
+sent to the REST API (``iotlab-experiment submit --print-json``, schema
+``iotlabcli/schemas/experiment.schema.json``), told apart by the 'type'
+field of the API description. Both are checked by a small checker that walks
+the schema (no ``jsonschema`` dependency), then by checks the schema cannot
+express (nodes of the associations, field names).
 
 Firmware and script names of a recipe are paths relative to the recipe file.
 """
@@ -41,11 +43,13 @@ from collections.abc import Callable, Sequence
 from importlib import resources
 from typing import Any
 
-from iotlabcli import helpers
+import yaml
+
+from iotlabcli import helpers, recipe_format
 
 SCHEMA_FILE = "experiment.schema.json"
+RECIPE_SCHEMA_FILE = "experiment-recipe.schema.json"
 YAML_EXTENSIONS = (".yaml", ".yml")
-YAML_MISSING = "YAML recipes need PyYAML: pip install iotlabcli[yaml]"
 
 # Keywords of the schema that do not check anything
 ANNOTATIONS = ("$schema", "$id", "$defs", "title", "description", "x-error")
@@ -92,17 +96,7 @@ def is_yaml(path: str) -> bool:
     return os.path.splitext(path)[1].lower() in YAML_EXTENSIONS
 
 
-def yaml_module() -> Any:
-    """Return the PyYAML module, ValueError if it is not installed."""
-    try:
-        import yaml  # pylint: disable=import-outside-toplevel,import-error
-    except ImportError:
-        raise ValueError(YAML_MISSING)
-    return yaml
-
-
 def _parse_yaml(text: str, path: str) -> Any:
-    yaml = yaml_module()
     try:
         return yaml.safe_load(text)
     except yaml.YAMLError as err:
@@ -126,9 +120,22 @@ def read(path: str) -> dict[str, Any]:
 
 
 def yaml_dumps(obj: Any) -> str:
-    """Dump `obj` (an experiment or the API data) to YAML."""
-    data = json.loads(helpers.json_dumps(obj))
-    return yaml_module().safe_dump(data, default_flow_style=False).rstrip("\n")
+    """Dump `obj`, an experiment or its API description, as a YAML recipe."""
+    api = json.loads(helpers.json_dumps(obj))
+    recipe = recipe_format.from_api(api)
+    text = yaml.dump(recipe, Dumper=_RecipeDumper, sort_keys=False)
+    return text.rstrip("\n")
+
+
+class _RecipeDumper(yaml.SafeDumper):  # pylint: disable=too-many-ancestors
+    """Block style, except lists of scalars: nodes: [1, 2]."""
+
+    def represent_list(self, data):
+        flow = all(isinstance(item, (int, str)) for item in data)
+        return self.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=flow)
+
+
+_RecipeDumper.add_representer(list, _RecipeDumper.represent_list)
 
 
 # # # # # # # # # # # # # #
@@ -136,10 +143,10 @@ def yaml_dumps(obj: Any) -> str:
 # # # # # # # # # # # # # #
 
 
-@functools.lru_cache(maxsize=1)
-def load_schema() -> dict[str, Any]:
-    """Return the JSON schema of the experiment description."""
-    text = resources.files("iotlabcli").joinpath("schemas", SCHEMA_FILE).read_text()
+@functools.lru_cache(maxsize=2)
+def load_schema(name: str = SCHEMA_FILE) -> dict[str, Any]:
+    """Return the JSON schema `name`, of the API description by default."""
+    text = resources.files("iotlabcli").joinpath("schemas", name).read_text()
     return json.loads(text)
 
 
@@ -465,12 +472,42 @@ def _consistency_errors(desc: dict[str, Any]) -> list[str]:
     return errors + _script_sites(desc) + _file_names(desc)
 
 
-def validate(desc: Any) -> list[str]:
-    """Return the errors of the experiment description `desc`, [] if valid."""
+def validate_api(desc: Any) -> list[str]:
+    """Return the errors of the API description `desc`, [] if valid."""
     errors = SchemaChecker(load_schema()).errors(desc)
     if errors:
         return errors
     return _consistency_errors(desc)
+
+
+def validate_recipe(desc: dict[str, Any]) -> list[str]:
+    """Return the errors of the recipe `desc`, [] if valid.
+
+    The API description it translates to is checked too.
+    """
+    errors = SchemaChecker(load_schema(RECIPE_SCHEMA_FILE)).errors(desc)
+    errors = errors or recipe_format.recipe_errors(desc)
+    if errors:
+        return errors
+    api_errors = validate_api(recipe_format.to_api(desc))
+    return [f"(API description) {error}" for error in api_errors]
+
+
+def validate(desc: Any) -> list[str]:
+    """Return the errors of a recipe or an API description, [] if valid."""
+    if recipe_format.is_recipe(desc):
+        return validate_recipe(desc)
+    return validate_api(desc)
+
+
+def load(path: str) -> dict[str, Any]:
+    """Read and check the recipe or API description `path`, return the
+    API description."""
+    desc = read(path)
+    raise_on_errors(path, validate(desc))
+    if recipe_format.is_recipe(desc):
+        return recipe_format.to_api(desc)
+    return desc
 
 
 def errors_message(path: str, errors: Sequence[str]) -> str:
@@ -546,10 +583,11 @@ def resolve_files(
     return files
 
 
-def missing_files(desc: dict[str, Any], files: dict[str, str]) -> list[str]:
-    """Errors of the files of `desc` not found at their path in `files`."""
+def missing_files(refs: list[tuple[str, Any]], files: dict[str, str]) -> list[str]:
+    """Errors of the files `refs` (field path, name) not found at their path
+    in `files`."""
     errors = []
-    for path, name in file_references(desc):
+    for path, name in refs:
         if not os.path.isfile(os.path.expanduser(files[name])):
             errors.append(f"{path}: file not found: {files[name]}")
     return errors
@@ -595,7 +633,11 @@ def check(path: str, files_list: Sequence[str] = ()) -> dict[str, Any]:
     """Check the recipe `path` and its files without submitting it."""
     desc = read(path)
     raise_on_errors(path, validate(desc))
-    names = [name for _, name in file_references(desc)]
-    files = resolve_files(names, path, files_list)
-    raise_on_errors(path, missing_files(desc, files))
+    refs = (
+        recipe_format.file_references(desc)
+        if recipe_format.is_recipe(desc)
+        else file_references(desc)
+    )
+    files = resolve_files([name for _, name in refs], path, files_list)
+    raise_on_errors(path, missing_files(refs, files))
     return {"file": path, "valid": True, "files": files}

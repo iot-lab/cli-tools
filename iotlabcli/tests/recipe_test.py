@@ -27,21 +27,12 @@
 import copy
 import json
 import os
-import sys
 import tempfile
 import unittest
 from typing import Any
-from unittest.mock import patch
 
 from iotlabcli import experiment, recipe
 from iotlabcli.tests.my_mock import CommandMock
-
-try:
-    import yaml  # pylint: disable=import-error,unused-import
-
-    HAS_YAML = True
-except ImportError:  # pragma: no cover
-    HAS_YAML = False
 
 NODE = "m3-{}.grenoble.iot-lab.info"
 
@@ -109,6 +100,8 @@ class TestSchemaChecker(unittest.TestCase):
         """Every keyword of the shipped schema is known by the checker"""
         checker = recipe.SchemaChecker(recipe.load_schema())
         self.assertEqual(set(), checker.unsupported())
+        recipe_schema = recipe.load_schema(recipe.RECIPE_SCHEMA_FILE)
+        self.assertEqual(set(), recipe.SchemaChecker(recipe_schema).unsupported())
         self.assertEqual({"oneOf"}, recipe.SchemaChecker({"oneOf": []}).unsupported())
 
     def test_keywords_apply_to_their_type(self):
@@ -404,7 +397,7 @@ class TestCheck(RecipeDir):
         self.assertTrue(res["valid"])
 
     def test_check_unreadable(self):
-        """Invalid JSON, not a mapping, YAML without PyYAML, missing file"""
+        """Invalid JSON, not a mapping, missing file"""
         path = self.write("exp.json", "{'duration': 20}")
         self.assertRaisesRegex(
             ValueError, "exp.json: invalid JSON: ", recipe.check, path
@@ -417,16 +410,6 @@ class TestCheck(RecipeDir):
             path,
         )
         self.assertRaises(IOError, recipe.check, os.path.join(self.tmp, "none.json"))
-
-    def test_yaml_without_pyyaml(self):
-        """A clear error when PyYAML is not installed"""
-        path = self.write("exp.yml", "duration: 20\n")
-        with patch.dict(sys.modules, {"yaml": None}):
-            with self.assertRaises(ValueError) as err:
-                recipe.check(path)
-        self.assertEqual(
-            "YAML recipes need PyYAML: pip install iotlabcli[yaml]", str(err.exception)
-        )
 
 
 class TestLoadRelativePaths(RecipeDir, CommandMock):
@@ -527,9 +510,8 @@ class TestLoadRelativePaths(RecipeDir, CommandMock):
         self.api.submit_experiment.assert_not_called()
 
 
-@unittest.skipUnless(HAS_YAML, "PyYAML is not installed")
-class TestYaml(RecipeDir, CommandMock):  # pragma: no cover
-    """YAML recipes, with PyYAML"""
+class TestYaml(RecipeDir, CommandMock):
+    """YAML descriptions"""
 
     RECIPE = """\
 # rpl.yml: comments are allowed
@@ -553,7 +535,7 @@ firmwareassociations:
         RecipeDir.tearDown(self)
 
     def test_check_and_load_yaml(self):
-        """check and load a YAML recipe"""
+        """check and load the API description in YAML"""
         self.write("recipes/build/rpl-node.elf", b"rpl")
         for ext in ("yml", "yaml"):
             path = self.write(f"recipes/rpl.{ext}", self.RECIPE)
@@ -568,8 +550,3 @@ firmwareassociations:
         """YAML syntax error"""
         path = self.write("exp.yml", "duration: [20\n")
         self.assertRaisesRegex(ValueError, "exp.yml: invalid YAML: ", recipe.read, path)
-
-    def test_yaml_dumps(self):
-        """YAML of an experiment, read back as the same description"""
-        text = recipe.yaml_dumps(ALIAS)
-        self.assertEqual(ALIAS, yaml.safe_load(text))
