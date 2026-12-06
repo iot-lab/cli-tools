@@ -19,17 +19,20 @@ Changelog
 - iotlab-experiment check -f <file>: checks an experiment description (a
   recipe) against its JSON schema, iotlabcli/schemas/experiment.schema.json,
   and that its files exist, without submitting it
-- iotlab-experiment load: the description is checked before its submission;
-  firmwares and scripts are searched relative to the description file (the
-  current directory when the file is in it, as before; -l still overrides);
-  firmware and script names may be paths, submitted by their basename
+- Breaking: iotlab-experiment load searches firmwares and scripts relative
+  to the description file, not the current directory (the same when the
+  file is in the current directory; -l still overrides)
+- iotlab-experiment load: the description and its files are checked before
+  its submission; firmware and script names may be paths, submitted by their
+  basename; a -l path matching two files of the description is an error
 - recipe format: name, duration, start, nodes entries (site/archi/ids or
   alias/archi/site), firmwares, profiles, images, scripts and the other
   associations by entry number; schema
   iotlabcli/schemas/experiment-recipe.schema.json; load and check read a
   recipe or the API description, in JSON or YAML (.yaml, .yml)
-- iotlab-experiment submit: --print-yaml prints a YAML recipe, --print-json
-  is the same as -p/--print (the API description)
+- iotlab-experiment submit: --print-yaml prints a YAML recipe, with the
+  paths of the files as given to submit (relative to the current directory),
+  --print-json is the same as -p/--print (the API description)
 - PyYAML is a new dependency
 
 3.4.0

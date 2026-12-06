@@ -81,6 +81,60 @@ def is_recipe(desc: Any) -> bool:
     return isinstance(desc, dict) and "type" not in desc
 
 
+API_ONLY_FIELDS = (
+    "reservation",
+    "firmwareassociations",
+    "profileassociations",
+    "siteassociations",
+    "mobilities",
+)
+RECIPE_ONLY_FIELDS = ("start", "firmwares", "images", "scripts")
+
+
+def _api_entry(entry: Any) -> bool:
+    """A node of the API description: an address or an alias selection."""
+    return isinstance(entry, str) or (
+        isinstance(entry, dict) and ("nbnodes" in entry or "properties" in entry)
+    )
+
+
+def _recipe_entry(entry: Any) -> bool:
+    """A node entry of a recipe: archi and ids are in 'properties' in the API."""
+    return isinstance(entry, dict) and ("ids" in entry or "archi" in entry)
+
+
+def _nodes_entries(desc: dict[str, Any]) -> list[Any]:
+    nodes = desc.get("nodes")
+    return nodes if isinstance(nodes, list) else []
+
+
+def format_errors(desc: Any) -> list[str]:
+    """A recipe with fields of the API description, or the reverse.
+
+    >>> format_errors({"duration": 2, "reservation": None, "nodes": []})
+    ['(top level): missing field type (API description?)']
+    >>> format_errors({"type": "alias", "firmwares": []})
+    ['type: type is a field of the API description, not of a recipe']
+    """
+    if not isinstance(desc, dict):
+        return []
+    if is_recipe(desc) and _looks_like_api(desc):
+        return ["(top level): missing field type (API description?)"]
+    if not is_recipe(desc) and _looks_like_recipe(desc):
+        return ["type: type is a field of the API description, not of a recipe"]
+    return []
+
+
+def _looks_like_api(desc: dict[str, Any]) -> bool:
+    fields = any(field in desc for field in API_ONLY_FIELDS)
+    return fields or any(_api_entry(entry) for entry in _nodes_entries(desc))
+
+
+def _looks_like_recipe(desc: dict[str, Any]) -> bool:
+    fields = any(field in desc for field in RECIPE_ONLY_FIELDS)
+    return fields or any(_recipe_entry(entry) for entry in _nodes_entries(desc))
+
+
 # # # # # # # # # # # # # #
 # Nodes                   #
 # # # # # # # # # # # # # #
@@ -159,7 +213,8 @@ def _merged(pairs: list[tuple[str, list[str]]], key: str, resource: str) -> Any:
     """[{<key>: name, <resource>: values}] merged by name, None if empty."""
     merged: dict[str, list[str]] = {}
     for name, values in pairs:
-        merged.setdefault(name, []).extend(values)
+        known = merged.setdefault(name, [])
+        known.extend(value for value in values if value not in known)
     if not merged:
         return None
     return [{key: name, resource: values} for name, values in merged.items()]
@@ -466,8 +521,11 @@ def _assoc_list_errors(path: str, assocs: list, recipe: dict, entries: list) -> 
 def _owner_errors(where: str, assoc: str, ref: Any, entries: list, owner: dict) -> list:
     errors = []
     for node in ref_nodes(ref, entries):
-        if node in owner and owner[node] != assoc:
-            errors.append(f"{where}: {node} is already associated in {owner[node]}")
+        if node in owner:
+            again = (
+                "given twice in" if owner[node] == assoc else "already associated in"
+            )
+            errors.append(f"{where}: {node} is {again} {owner[node]}")
         owner.setdefault(node, assoc)
     return errors
 
@@ -490,10 +548,10 @@ def _association_errors(where: str, assoc: dict[str, Any]) -> list[str]:
 
 
 def _scripts_errors(recipe: dict[str, Any]) -> list[str]:
-    """One script per site."""
+    """One script per site, compared on their first label as the server does."""
     errors, seen = [], {}
     for index, script in enumerate(recipe.get("scripts") or []):
-        for site in script["sites"]:
+        for site in (site.split(".")[0] for site in script["sites"]):
             if site in seen:
                 errors.append(
                     f"scripts[{index}].sites: {site!r} already has a script "
@@ -526,3 +584,18 @@ def file_references(recipe: dict[str, Any]) -> list[tuple[str, str]]:
         if "config" in script:
             refs.append((f"scripts[{index}].config", script["config"]))
     return refs
+
+
+def set_paths(recipe: dict[str, Any], files: dict[str, str]) -> None:
+    """Replace the file names of `recipe` by their path in `files`, if any.
+
+    >>> recipe = {"firmwares": [{"file": "a.elf"}], "scripts": [{"file": "s"}]}
+    >>> set_paths(recipe, {"a.elf": "build/a.elf"})
+    >>> recipe
+    {'firmwares': [{'file': 'build/a.elf'}], 'scripts': [{'file': 's'}]}
+    """
+    for firmware in recipe.get("firmwares") or []:
+        firmware["file"] = files.get(firmware["file"], firmware["file"])
+    for script in recipe.get("scripts") or []:
+        for key in set(script) & {"file", "config"}:
+            script[key] = files.get(script[key], script[key])

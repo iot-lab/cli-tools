@@ -170,15 +170,12 @@ def load_experiment(
     :param files_list: list of files path
     """
 
-    # 1. load and check experiment description, a recipe or the API JSON
-    exp_dict = recipe.load(exp_desc_path)
+    # 1. load and check the description, a recipe or the API JSON, and find
+    # its files, relative to the description or given in files_list
+    exp_dict, files = recipe.load_files(exp_desc_path, files_list)
     recipe.normalize(exp_dict)
 
-    # 2. Find the files, relative to the description or given in files_list
-    names = [name for _, name in recipe.file_references(exp_dict)]
-    files = recipe.resolve_files(names, exp_desc_path, files_list)
-
-    # 3. Add the files, the description names them as they are submitted
+    # 2. Add the files, the description names them as they are submitted
     exp_files = helpers.FilesDict()
     submitted = {name: exp_files.add_file(path) for name, path in files.items()}
     recipe.rename_files(exp_dict, submitted)

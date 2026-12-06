@@ -302,6 +302,25 @@ class TestConsistency(unittest.TestCase):
             errors_of(desc),
         )
 
+    def test_script_sites_first_label(self):
+        """Sites compared on their first label, as the server does"""
+        desc = changed(
+            PHYSICAL,
+            siteassociations={
+                "script": [
+                    {"scriptname": "a.sh", "sites": ["grenoble"]},
+                    {"scriptname": "b.sh", "sites": ["grenoble.iot-lab.info"]},
+                ]
+            },
+        )
+        self.assertEqual(
+            [
+                "siteassociations.script[1].sites: only one per site, 'grenoble' "
+                "given twice"
+            ],
+            errors_of(desc),
+        )
+
     def test_script_file_names(self):
         """Script names are file names once their directory is removed"""
         desc = changed(
@@ -495,6 +514,41 @@ class TestLoadRelativePaths(RecipeDir, CommandMock):
                 {"firmwarename": "fw.elf", "nodes": [NODE.format(1), NODE.format(2)]},
             ],
             sent["firmwareassociations"],
+        )
+
+    def test_load_missing_files(self):
+        """load reports the missing files like check"""
+        path = self.write_recipe("recipes/rpl.json", ALIAS)
+        missing = os.path.join(self.tmp, "recipes", "build", "rpl-node.elf")
+        with self.assertRaises(ValueError) as err:
+            experiment.load_experiment(self.api, path)
+        self.assertEqual(
+            f"{path}: invalid experiment description:\n"
+            f"  firmwareassociations[0].firmwarename: file not found: {missing}",
+            str(err.exception),
+        )
+        self.api.submit_experiment.assert_not_called()
+
+    def test_list_matches_two_files(self):
+        """A -l basename matching two files of the recipe"""
+        self.write("a/fw.elf")
+        self.write("b/fw.elf")
+        desc = changed(
+            PHYSICAL,
+            firmwareassociations=[
+                {"firmwarename": "a/fw.elf", "nodes": [NODE.format(1)]},
+                {"firmwarename": "b/fw.elf", "nodes": [NODE.format(2)]},
+            ],
+            siteassociations=None,
+        )
+        path = self.write_recipe("exp.json", desc)
+        self.assertRaisesRegex(
+            ValueError,
+            "-l out/fw.elf matches several files of the recipe: a/fw.elf, b/fw.elf",
+            experiment.load_experiment,
+            self.api,
+            path,
+            ["out/fw.elf"],
         )
 
     def test_invalid_recipe_not_submitted(self):

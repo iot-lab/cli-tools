@@ -416,8 +416,9 @@ class TestExperimentSubmit(CommandMock):
         _files = {_call[0][0] for _call in read_file_mock.call_args_list}
         self.assertEqual(_files, set([experiment.EXP_FILENAME]))
 
+    @patch("iotlabcli.recipe.file_exists", return_value=True)
     @patch("iotlabcli.helpers.read_file")
-    def test_experiment_load_full(self, read_file_mock):
+    def test_experiment_load_full(self, read_file_mock, _file_exists):
         """Try experiment_load"""
         node_fmt = "m3-%u.grenoble.iot-lab.info"
         self.expected = {
@@ -458,8 +459,9 @@ class TestExperimentSubmit(CommandMock):
 
         self.assertRaises(ValueError, self._read_file_for_load, "invalid/file/path")
 
+    @patch("iotlabcli.recipe.file_exists", return_value=True)
     @patch("iotlabcli.helpers.read_file")
-    def test_experiment_load_with_script(self, read_file_mock):
+    def test_experiment_load_with_script(self, read_file_mock, _file_exists):
         """Try experiment_load with script."""
         self.expected = {
             "name": None,

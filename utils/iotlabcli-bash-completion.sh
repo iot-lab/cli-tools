@@ -321,10 +321,10 @@ _iotlab_profile() {
                     COMPREPLY=($(compgen -W '-h --help --n --name -l --list --archi' -- "$cur" ))
             esac
             ;;
-        load|check)
+        load)
             case "$prev" in
                 -f|--file)
-                    _filedir '@(json|yaml|yml)'
+                    _filedir json
                     ;;
                 *)
                     COMPREPLY=($(compgen -W '-h --help -f --file' -- "$cur" ))

@@ -144,6 +144,9 @@ Examples:
     * save a recipe:
         $ iotlab-experiment submit -d 20 -l grenoble,m3,1-5,tutorial.elf \
             --print-yaml > recipe.yml
+        Note : files are written relative to the current directory and
+        read relative to the recipe file: save the recipe in the current
+        directory, or move the paths with it
     * reload an experiment using load:
         $ iotlab-experiment get -i 192 -a
         $ tar -xzvf 192.tar.gz

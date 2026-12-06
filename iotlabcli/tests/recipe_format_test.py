@@ -464,3 +464,61 @@ class TestRecipeErrors(RecipeDir):
             ],
             self.errors(desc),
         )
+
+    def test_repeated_node(self):
+        """A node given twice in one association"""
+        desc = changed(
+            PHYSICAL,
+            firmwares=[{"file": "a.elf", "nodes": [1, "grenoble,m3,2"]}],
+        )
+        self.assertEqual(
+            [f"firmwares[0].nodes[1]: {NODE.format(2)} is given twice in firmwares[0]"],
+            self.errors(desc),
+        )
+
+    def test_script_sites_first_label(self):
+        """Script sites compared on their first label"""
+        desc = changed(
+            PHYSICAL,
+            scripts=[
+                {"file": "a.sh", "sites": ["grenoble"]},
+                {"file": "b.sh", "sites": ["grenoble.iot-lab.info"]},
+            ],
+        )
+        self.assertEqual(
+            ["scripts[1].sites: 'grenoble' already has a script in scripts[0]"],
+            self.errors(desc),
+        )
+
+    def test_format_detection(self):
+        """API fields without type, type in a recipe"""
+        api_like = {"duration": 20, "reservation": None, "nodes": [NODE.format(1)]}
+        self.assertEqual(
+            ["(top level): missing field type (API description?)"],
+            self.errors(api_like),
+        )
+        alias_like = {"duration": 20, "nodes": [{"alias": "1", "nbnodes": 2}]}
+        self.assertEqual(
+            ["(top level): missing field type (API description?)"],
+            self.errors(alias_like),
+        )
+        for desc in (changed(PHYSICAL, type="physical"), changed(ALIAS, type="alias")):
+            del desc["firmwares"]
+            self.assertEqual(
+                ["type: type is a field of the API description, not of a recipe"],
+                self.errors(desc),
+            )
+
+    def test_merged_values_unique(self):
+        """The API association lists a node once"""
+        desc = changed(
+            ALIAS,
+            firmwares=[
+                {"file": "a.elf", "nodes": [1]},
+                {"file": "a.elf", "nodes": [1]},
+            ],
+        )
+        self.assertEqual(
+            [{"firmwarename": "a.elf", "nodes": ["1"]}],
+            recipe_format.to_api(desc)["firmwareassociations"],
+        )

@@ -24,6 +24,9 @@
 # pylint: disable=invalid-name
 
 import argparse
+import json
+import os
+import tempfile
 import unittest
 from io import StringIO
 from unittest.mock import patch
@@ -819,3 +822,52 @@ class TestRunSiteAssociationParser(unittest.TestCase):
             experiment_parser.run_site_association_from_str,
             "grenoble,scriptconfig=iotlabcli/tests/scriptconfig",
         )
+
+
+class TestPrintYamlRoundTrip(MainMock):
+    """submit --print-yaml > recipe.yml, then load -f recipe.yml"""
+
+    def setUp(self):
+        MainMock.setUp(self)
+        experiment.AliasNodes._alias = 0  # pylint:disable=protected-access
+        self._tmp = tempfile.TemporaryDirectory()  # pylint:disable=consider-using-with
+        self._cwd = os.getcwd()
+        os.chdir(self._tmp.name)
+        for path in ("build/fw.elf", "scripts/run.sh", "scripts/conf"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as _fd:
+                _fd.write(path)
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+        MainMock.tearDown(self)
+
+    def _stdout(self, args):
+        with patch("sys.stdout", new_callable=StringIO) as stdout:
+            experiment_parser.main(args)
+        return stdout.getvalue()
+
+    def test_print_yaml_paths_round_trip(self):
+        """Paths given to submit are kept, the recipe replays from here"""
+        submit = [
+            "submit",
+            "-d",
+            "20",
+            "-l",
+            "grenoble,m3,1-2,./build/../build/fw.elf",
+            "-s",
+            "grenoble,script=scripts/run.sh,scriptconfig=scripts/conf",
+        ]
+        text = self._stdout(submit + ["--print-yaml"])
+        self.assertIn("file: build/fw.elf", text)
+        self.assertIn("file: scripts/run.sh", text)
+        self.assertIn("config: scripts/conf", text)
+        print_json = json.loads(self._stdout(submit + ["--print-json"]))
+
+        with open("recipe.yml", "w") as _fd:
+            _fd.write(text)
+        self._stdout(["load", "-f", "recipe.yml"])
+        files = self.api.submit_experiment.call_args[0][0]
+        self.assertEqual(print_json, json.loads(files[experiment.EXP_FILENAME]))
+        self.assertEqual(b"build/fw.elf", files["fw.elf"])

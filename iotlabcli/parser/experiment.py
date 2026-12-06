@@ -24,6 +24,8 @@
 # pylint: disable=too-many-lines
 
 import argparse
+import functools
+import os
 import re
 import sys
 import time
@@ -317,7 +319,12 @@ def parser_add_submit_subparser(subparsers: Any) -> None:
         "--print-yaml",
         dest="print_yaml",
         action="store_true",
-        help="print experiment submission as a YAML recipe instead of submitting it",
+        help=(
+            "print experiment submission as a YAML recipe instead of submitting "
+            "it; files are written relative to the current directory, load "
+            "reads them relative to the recipe file; overrides --format and "
+            "--jmespath"
+        ),
     )
 
     # General experiment configuration
@@ -858,10 +865,9 @@ def submit_experiment_parser(opts: argparse.Namespace) -> Any:
     user, passwd = auth.get_user_credentials(opts.username, opts.password)
     api = rest.Api(user, passwd)
 
-    if opts.print_yaml:
-        opts.format = recipe.yaml_dumps
+    typed = _typed_files(opts)
 
-    return experiment.submit_experiment(
+    result = experiment.submit_experiment(
         api,
         opts.name,
         opts.duration,
@@ -870,6 +876,30 @@ def submit_experiment_parser(opts: argparse.Namespace) -> Any:
         opts.print_json or opts.print_yaml,
         opts.site_association,
     )
+
+    if opts.print_yaml:
+        # the recipe keeps the paths given to submit, not the submitted names
+        paths = {assocs[key]: os.path.normpath(path) for assocs, key, path in typed}
+        opts.format = functools.partial(recipe.yaml_dumps, files=paths)
+    return result
+
+
+def _typed_files(opts: argparse.Namespace) -> list[tuple[dict, str, str]]:
+    """(associations, key, path as typed) of the firmwares and the scripts of
+    'submit': submit_experiment replaces the path by the submitted name."""
+    typed = [
+        (res, "firmware", res["firmware"])
+        for res in opts.nodes_list
+        if res.get("firmware") is not None
+    ]
+    for site_assoc in opts.site_association or []:
+        assocs = site_assoc.associations
+        typed += [
+            (assocs, key, assocs[key])
+            for key in experiment.SITE_ASSOCIATIONS_FILE_ASSOCS
+            if key in assocs
+        ]
+    return typed
 
 
 def script_parser(opts: argparse.Namespace) -> Any:

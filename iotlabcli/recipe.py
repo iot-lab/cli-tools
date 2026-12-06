@@ -119,10 +119,14 @@ def read(path: str) -> dict[str, Any]:
     return desc
 
 
-def yaml_dumps(obj: Any) -> str:
-    """Dump `obj`, an experiment or its API description, as a YAML recipe."""
+def yaml_dumps(obj: Any, files: dict[str, str] | None = None) -> str:
+    """Dump `obj`, an experiment or its API description, as a YAML recipe.
+
+    `files` gives the path of each file name of `obj`.
+    """
     api = json.loads(helpers.json_dumps(obj))
     recipe = recipe_format.from_api(api)
+    recipe_format.set_paths(recipe, files or {})
     text = yaml.dump(recipe, Dumper=_RecipeDumper, sort_keys=False)
     return text.rstrip("\n")
 
@@ -442,12 +446,22 @@ def _script_sites(desc: dict[str, Any]) -> list[str]:
 
 
 def _script_site(path: str, sites: list, seen: set[str]) -> list[str]:
+    """Sites compared on their first label, as the server does."""
     errors = []
-    for site in sites:
+    for site in (site_name(site) for site in sites):
         if site in seen:
             errors.append(f"{path}.sites: only one per site, {site!r} given twice")
         seen.add(site)
     return errors
+
+
+def site_name(site: str) -> str:
+    """Site of a site or of its frontend address.
+
+    >>> site_name("grenoble"), site_name("grenoble.iot-lab.info")
+    ('grenoble', 'grenoble')
+    """
+    return site.split(".")[0]
 
 
 def _file_names(desc: dict[str, Any]) -> list[str]:
@@ -495,19 +509,12 @@ def validate_recipe(desc: dict[str, Any]) -> list[str]:
 
 def validate(desc: Any) -> list[str]:
     """Return the errors of a recipe or an API description, [] if valid."""
+    errors = recipe_format.format_errors(desc)
+    if errors:
+        return errors
     if recipe_format.is_recipe(desc):
         return validate_recipe(desc)
     return validate_api(desc)
-
-
-def load(path: str) -> dict[str, Any]:
-    """Read and check the recipe or API description `path`, return the
-    API description."""
-    desc = read(path)
-    raise_on_errors(path, validate(desc))
-    if recipe_format.is_recipe(desc):
-        return recipe_format.to_api(desc)
-    return desc
 
 
 def errors_message(path: str, errors: Sequence[str]) -> str:
@@ -571,6 +578,7 @@ def resolve_files(
     ValueError: Filespath ['dir/c'] not in files list ['a', 'b']
     """
     given = {os.path.basename(path): path for path in files_list}
+    _check_given_basenames(given, names)
     recipe_dir = os.path.dirname(recipe_path)
     files = {}
     for name in sorted(set(names)):
@@ -583,14 +591,35 @@ def resolve_files(
     return files
 
 
+def _check_given_basenames(given: dict[str, str], names: Sequence[str]) -> None:
+    """A path of -l must match one file of the recipe only.
+
+    >>> _check_given_basenames({"a.elf": "out/a.elf"}, ["x/a.elf", "y/a.elf"])
+    Traceback (most recent call last):
+    ...
+    ValueError: -l out/a.elf matches several files of the recipe: x/a.elf, y/a.elf
+    """
+    for base, path in given.items():
+        matches = sorted({name for name in names if os.path.basename(name) == base})
+        if len(matches) > 1:
+            raise ValueError(
+                f"-l {path} matches several files of the recipe: {', '.join(matches)}"
+            )
+
+
 def missing_files(refs: list[tuple[str, Any]], files: dict[str, str]) -> list[str]:
     """Errors of the files `refs` (field path, name) not found at their path
     in `files`."""
     errors = []
     for path, name in refs:
-        if not os.path.isfile(os.path.expanduser(files[name])):
+        if not file_exists(files[name]):
             errors.append(f"{path}: file not found: {files[name]}")
     return errors
+
+
+def file_exists(path: str) -> bool:
+    """Whether `path` ('~' expanded) is a file."""
+    return os.path.isfile(os.path.expanduser(path))
 
 
 def rename_files(desc: dict[str, Any], names: dict[str, str]) -> None:
@@ -629,15 +658,26 @@ def normalize(desc: dict[str, Any]) -> None:
         assoc["nodes"] = [str(node) for node in assoc["nodes"]]
 
 
-def check(path: str, files_list: Sequence[str] = ()) -> dict[str, Any]:
-    """Check the recipe `path` and its files without submitting it."""
+def load_files(
+    path: str, files_list: Sequence[str] = ()
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Read and check the recipe or API description `path` and its files.
+
+    Return the API description and {file name: path} of its files.
+    """
     desc = read(path)
     raise_on_errors(path, validate(desc))
-    refs = (
-        recipe_format.file_references(desc)
-        if recipe_format.is_recipe(desc)
-        else file_references(desc)
-    )
+    if recipe_format.is_recipe(desc):
+        refs = recipe_format.file_references(desc)
+        desc = recipe_format.to_api(desc)
+    else:
+        refs = file_references(desc)
     files = resolve_files([name for _, name in refs], path, files_list)
     raise_on_errors(path, missing_files(refs, files))
+    return desc, files
+
+
+def check(path: str, files_list: Sequence[str] = ()) -> dict[str, Any]:
+    """Check the recipe `path` and its files without submitting it."""
+    _, files = load_files(path, files_list)
     return {"file": path, "valid": True, "files": files}
