@@ -47,10 +47,14 @@ Resources configuration sets configuration for given nodes which includes:
 * firmware
 * profile
 * mobility
-* image: open Linux image of the user booted by the nodes, an OCI image
-  reference ([registry/]namespace/image[:tag], Docker Hub by default),
-  built FROM the IoT-LAB open Linux image of the node type. The site boots
-  its default image instead when the image is too large.
+* image: image booted by the open Linux nodes. Nothing: the default image of
+  the node type. `yocto:<distro>`: a Yocto image of the site (see
+  `iotlab-status --images --site <site>`). `oci`: the OCI image of the
+  node type. `oci:<reference>`: an OCI image of the user
+  ([registry/]namespace/image[:tag], Docker Hub by default), built FROM the
+  IoT-LAB open Linux image of the node type. A bare reference is read as
+  `oci:<reference>` (deprecated). The site boots its default image instead
+  when the image is too large.
 * ... (maybe another one non documented here)
 
 Format:
@@ -59,7 +63,8 @@ Format:
 
     firmware=test.elf,profile=consumption
     mobility=JHall,profile=sniffer
-    image=docker.io/jdoe/orin-ros:1.0
+    image=yocto:walnascar
+    image=oci:docker.io/jdoe/orin-ros:1.0
 
 
 Firmware and profile can also be specified by position, empty means no value.

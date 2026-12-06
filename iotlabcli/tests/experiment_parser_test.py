@@ -669,16 +669,34 @@ class TestAssociationParser(unittest.TestCase):
         )
         self._assert_assoc(["", "firmware=m3.elf"], {"firmware": "m3.elf"})
 
+    def test_bare_image_warning(self):
+        """A bare OCI reference warns on stderr, oci: does not."""
+        with patch("sys.stderr", new_callable=StringIO) as err:
+            experiment_parser._check_image("jdoe/img:1")
+        self.assertIn("deprecated", err.getvalue())
+        with patch("sys.stderr", new_callable=StringIO) as err:
+            experiment_parser._check_image("oci:jdoe/img:1")
+        self.assertEqual("", err.getvalue())
+
     def test_image_assoc(self):
         """Image association: OCI image reference."""
         self._assert_assoc(
             ["", "image=docker.io/jdoe/orin-ros:1.0"],
-            {"image": "docker.io/jdoe/orin-ros:1.0"},
+            {"image": "oci:docker.io/jdoe/orin-ros:1.0"},
         )
         self._assert_assoc(
             ["fw.elf", "image=jdoe/img@sha256:" + "a" * 64],
-            {"firmware": "fw.elf", "image": "jdoe/img@sha256:" + "a" * 64},
+            {"firmware": "fw.elf", "image": "oci:jdoe/img@sha256:" + "a" * 64},
         )
+        self._assert_assoc(["", "image=yocto:dunfell"], {"image": "yocto:dunfell"})
+        self._assert_assoc(["", "image=oci"], {"image": "oci"})
+        self._assert_assoc(
+            ["", "image=oci:docker.io/jdoe/x:1"],
+            {"image": "oci:docker.io/jdoe/x:1"},
+        )
+        self._assert_fail_assoc(["image=yocto:"])
+        self._assert_fail_assoc(["image=yocto:Dunfell"])
+        self._assert_fail_assoc(["image=oci:jdoe/Image"])
         self._assert_fail_assoc(["image=jdoe/Image"])
         self._assert_fail_assoc(["image=--help"])
         self._assert_fail_assoc(["image=jdoe/img:1;reboot"])
@@ -690,7 +708,7 @@ class TestAssociationParser(unittest.TestCase):
             "saclay,custom,8,image=docker.io/jdoe/orin-ros:1.0"
         )
         self.assertEqual(
-            resources["associations"], {"image": "docker.io/jdoe/orin-ros:1.0"}
+            resources["associations"], {"image": "oci:docker.io/jdoe/orin-ros:1.0"}
         )
         self.assertRaises(
             argparse.ArgumentTypeError,

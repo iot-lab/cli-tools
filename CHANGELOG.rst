@@ -44,6 +44,11 @@ Changelog
   add/update/list/del/test); needs the REST API 2.0.0
 - iotlab-experiment submit: the image reference of the open Linux nodes
   (image= in -l) is checked and documented in --help-list
+- iotlab-experiment submit: image=yocto:<distro>, image=oci and
+  image=oci:<reference>; a bare OCI reference is deprecated, read as
+  image=oci:<reference>
+- iotlab-status --images --site <site>: the Yocto distros a site offers
+  (GET sites/<site>/yocto)
 - IOTLAB_DOMAIN: domain of the sites and nodes, for another testbed
 - ~/.iotlabrc is readable by its owner only (mode 0600)
 

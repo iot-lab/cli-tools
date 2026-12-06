@@ -31,13 +31,11 @@ def status_command(api: Any, command: str, **selections: str) -> Any:
     :param command: command that should be run
     :param **selections: other selections (site, archi, state)
     """
-    assert command in ("sites", "nodes", "nodes-ids", "experiments")
+    assert command in ("sites", "nodes", "nodes-ids", "experiments", "images")
+    if command == "images":
+        return api.get_site_yocto(selections["site"])
+    if command in ("nodes", "nodes-ids"):
+        return api.get_nodes(list_id=command == "nodes-ids", **selections)
     if command == "experiments":
-        result = api.get_running_experiments()
-    elif command == "sites":
-        result = api.get_sites_details()
-    elif command == "nodes":
-        result = api.get_nodes(**selections)
-    else:
-        result = api.get_nodes(list_id=True, **selections)
-    return result
+        return api.get_running_experiments()
+    return api.get_sites_details()

@@ -46,6 +46,8 @@ Examples:
         $ iotlab-status --nodes
     * get available (state=Alive) M3 nodes list on Grenoble site
         $ iotlab-status --nodes --site grenoble --archi m3 --state Alive
+    * get the Yocto images offered by the Grenoble site
+        $ iotlab-status --images --site grenoble
     * get testbed running experiments list
         $ iotlab-status --running
 
@@ -104,6 +106,14 @@ def parse_options() -> ArgumentParser:
         action="store_const",
     )
 
+    status_group.add_argument(
+        "--images",
+        help="get the Yocto images offered by a site (needs --site)",
+        const="images",
+        dest="command",
+        action="store_const",
+    )
+
     parser.add_argument(
         "--site",
         action="append",
@@ -134,6 +144,8 @@ def status_parse_and_run(opts: argparse.Namespace) -> Any:
     user, passwd = auth.get_user_credentials(opts.username, opts.password)
     api = rest.Api(user, passwd)
     selection = dict(opts.nodes_selection or ())
+    if opts.command == "images" and "site" not in selection:
+        raise ValueError("--images needs --site")
     return iotlabcli.status.status_command(api, opts.command, **selection)
 
 

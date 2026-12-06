@@ -284,6 +284,18 @@ class TestGetNodesSelection(unittest.TestCase):
         _method.assert_called_with("nodes/ids?archi=a8&site=lille&state=Busy")
 
 
+class TestGetSiteYocto(unittest.TestCase):
+    """Test get_site_yocto."""
+
+    @patch("iotlabcli.rest.Api.method")
+    def test_get_site_yocto(self, _method):
+        """Test get_site_yocto."""
+        _method.return_value = {"a8": {"distros": ["walnascar"], "default": None}}
+        api = rest.Api(None, None)
+        self.assertEqual(_method.return_value, api.get_site_yocto("grenoble"))
+        _method.assert_called_with("sites/grenoble/yocto")
+
+
 class TestGetCircuitsSelection(unittest.TestCase):
     """Test get_circuits selection."""
 

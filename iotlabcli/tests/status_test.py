@@ -47,6 +47,11 @@ class TestStatus(unittest.TestCase):
         api.get_sites_details.assert_called()
 
         api.reset_mock()
+        res = status.status_command(api, "images", site="grenoble")
+        self.assertEqual(my_mock.API_RET, res)
+        api.get_site_yocto.assert_called_with("grenoble")
+
+        api.reset_mock()
         res = status.status_command(api, "nodes")
         self.assertEqual(my_mock.API_RET, res)
         api.get_nodes.assert_called()

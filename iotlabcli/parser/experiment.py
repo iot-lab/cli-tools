@@ -681,19 +681,55 @@ IMAGE_NAME_RE = re.compile(
 )
 
 
-def _check_image(image: str) -> str:
-    """Check the image association value.
+YOCTO_DISTRO_RE = re.compile(r"^[a-z][a-z0-9]*$")
 
-    >>> _check_image("docker.io/jdoe/orin-ros:1.0")
-    'docker.io/jdoe/orin-ros:1.0'
+
+def _check_image(image: str) -> str:
+    """Check the image association value and return it normalized.
+
+    Values: 'yocto:<distro>', 'oci', 'oci:<reference>'. A bare OCI reference
+    is deprecated, it is read as 'oci:<reference>'.
+
+    >>> _check_image("yocto:dunfell")
+    'yocto:dunfell'
+    >>> _check_image("oci")
+    'oci'
+    >>> _check_image("oci:docker.io/jdoe/orin-ros:1.0")
+    'oci:docker.io/jdoe/orin-ros:1.0'
+    >>> _check_image("yocto:")
+    Traceback (most recent call last):
+    ValueError: Invalid image 'yocto:', expected yocto:<distro>
     >>> _check_image("jdoe/Image")
     Traceback (most recent call last):
     ValueError: Invalid image 'jdoe/Image', expected [registry/]namespace/image[:tag]
     """
-    if len(image) > 255 or not IMAGE_NAME_RE.match(image):
+    if image == "oci":
+        return image
+    if image.startswith("yocto:"):
+        return _check_yocto_image(image)
+    return _check_oci_image(image)
+
+
+def _check_yocto_image(image: str) -> str:
+    """Check a 'yocto:<distro>' image value."""
+    if not YOCTO_DISTRO_RE.match(image[len("yocto:") :]):
+        raise ValueError(f"Invalid image {image!r}, expected yocto:<distro>")
+    return image
+
+
+def _check_oci_image(image: str) -> str:
+    """Check an 'oci:<reference>' value or a bare reference (deprecated)."""
+    bare = not image.startswith("oci:")
+    reference = image if bare else image[len("oci:") :]
+    if len(reference) > 255 or not IMAGE_NAME_RE.match(reference):
         expected = "[registry/]namespace/image[:tag]"
         raise ValueError(f"Invalid image {image!r}, expected {expected}")
-    return image
+    if bare:
+        print(
+            f"Warning: image={image} is deprecated, use image=oci:{image}",
+            file=sys.stderr,
+        )
+    return f"oci:{reference}"
 
 
 def _extract_associations(params: list[str]) -> dict[str, str]:
@@ -711,7 +747,7 @@ def _extract_associations(params: list[str]) -> dict[str, str]:
         )
     associations = _merge_assocs_args_d_kwargs(args_dict, kwargs)
     if "image" in associations:
-        _check_image(associations["image"])
+        associations["image"] = _check_image(associations["image"])
 
     return associations
 

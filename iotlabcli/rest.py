@@ -134,6 +134,10 @@ class Api:  # pylint:disable=too-many-public-methods
         """Get testbed sites details"""
         return self.method("sites/details")
 
+    def get_site_yocto(self, site: str) -> Any:
+        """Get the Yocto distros a site offers, per architecture"""
+        return self.method(f"sites/{site}/yocto")
+
     def get_nodes(
         self, list_id: bool = False, site: str | None = None, **selections: str
     ) -> Any:

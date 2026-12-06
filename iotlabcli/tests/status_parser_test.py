@@ -60,3 +60,13 @@ class TestMainStatusParser(MainMock):
         status_command.assert_called_with(
             self.api, "nodes-ids", site="lille", archi="m3"
         )
+
+    def test_images(self, status_command):
+        """--images needs --site."""
+        status_command.return_value = {"result": "test"}
+        status_parser.main(["--images", "--site", "grenoble"])
+        status_command.assert_called_with(self.api, "images", site="grenoble")
+
+        status_command.reset_mock()
+        self.assertRaises(SystemExit, status_parser.main, ["--images"])
+        status_command.assert_not_called()
