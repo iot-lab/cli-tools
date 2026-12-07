@@ -71,7 +71,11 @@
                 "required": ["image", "nodes"],
                 "additionalProperties": false,
                 "properties": {
-                    "image": {"type": "string", "minLength": 1},
+                    "image": {
+                        "description": "default, yocto:<distro>, oci (IoT-LAB OCI image of the site) or oci:<reference> (a user image); a bare reference is deprecated, read as oci:<reference>",
+                        "type": "string",
+                        "minLength": 1
+                    },
                     "nodes": {"$ref": "#/$defs/nodeRefs"}
                 }
             }

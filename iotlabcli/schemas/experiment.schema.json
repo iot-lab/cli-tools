@@ -43,7 +43,7 @@
             "items": {"$ref": "#/$defs/profileAssociation"}
         },
         "associations": {
-            "description": "Other node associations by kind, e.g. image: [{imagename, nodes}]",
+            "description": "Other node associations by kind, e.g. image: [{imagename, nodes}]; imagename is default, yocto:<distro>, oci (IoT-LAB OCI image of the site) or oci:<reference> (a user image); a bare reference is deprecated, read as oci:<reference>",
             "type": ["object", "null"],
             "additionalProperties": {
                 "type": "array",
