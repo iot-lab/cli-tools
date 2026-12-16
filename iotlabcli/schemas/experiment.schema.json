@@ -1,6 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://raw.githubusercontent.com/iot-lab/cli-tools/master/iotlabcli/schemas/experiment.schema.json",
+    "$id": "https://raw.githubusercontent.com/iot-lab/cli-tools/main/iotlabcli/schemas/experiment.schema.json",
     "title": "IoT-LAB experiment description",
     "description": "Experiment recipe read by 'iotlab-experiment load' and 'iotlab-experiment check', as printed by 'iotlab-experiment submit --print-json'. Firmware and script names may be paths relative to the recipe file.",
     "type": "object",

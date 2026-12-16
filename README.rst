@@ -31,7 +31,7 @@ Many subcommands are available:
 +------------------------------+----------------------------------------------------------------------------------------+
 | ``iotlab robot``             | manage robot nodes                                                                     |
 +------------------------------+----------------------------------------------------------------------------------------+
-| ``iotlab status``            | manage informations about testbed sites, nodes and running experiments                 | 
+| ``iotlab status``            | manage informations about testbed sites, nodes and running experiments                 |
 +------------------------------+----------------------------------------------------------------------------------------+
 
 Optional commands:
@@ -92,9 +92,9 @@ Further documentation: https://github.com/iot-lab/iot-lab/wiki/CLI-Tools
    :alt: PyPI package status
 
 .. |CI| image:: https://github.com/iot-lab/cli-tools/workflows/CI/badge.svg
-    :target: https://github.com/iot-lab/cli-tools/actions?query=workflow%3ACI+branch%3Amaster
+    :target: https://github.com/iot-lab/cli-tools/actions?query=workflow%3ACI+branch%3Amain
     :alt: CI status
 
-.. |Codecov| image:: https://codecov.io/gh/iot-lab/cli-tools/branch/master/graph/badge.svg
-   :target: https://codecov.io/gh/iot-lab/cli-tools/branch/master
+.. |Codecov| image:: https://codecov.io/gh/iot-lab/cli-tools/branch/main/graph/badge.svg
+   :target: https://codecov.io/gh/iot-lab/cli-tools/branch/main
    :alt: Codecov coverage status

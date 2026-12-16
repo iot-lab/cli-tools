@@ -1,6 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://raw.githubusercontent.com/iot-lab/cli-tools/master/iotlabcli/schemas/experiment-recipe.schema.json",
+    "$id": "https://raw.githubusercontent.com/iot-lab/cli-tools/main/iotlabcli/schemas/experiment-recipe.schema.json",
     "title": "IoT-LAB experiment recipe",
     "description": "Experiment recipe read by 'iotlab-experiment load' and 'iotlab-experiment check', as printed by 'iotlab-experiment submit --print-yaml'. Files are paths relative to the recipe file. Nodes of the associations: the number of an entry of 'nodes' (from 1), or, in a physical experiment, 'site,archi,ids' (grenoble,m3,1-3) or a node address.",
     "type": "object",
