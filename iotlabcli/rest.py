@@ -110,6 +110,8 @@ class Api:  # pylint:disable=too-many-public-methods
 
     _cache = {}
     url = helpers.read_custom_api_url() or "https://www.iot-lab.info/api/"
+    # seconds before a request without answer is an error, None: never
+    timeout: float | None = None
 
     def __init__(
         self,
@@ -476,7 +478,9 @@ class Api:  # pylint:disable=too-many-public-methods
 
         _url = urljoin(self.url, url)
 
-        req = self._request(_url, method, auth=self.auth, json=json, files=files)
+        req = self._request(
+            _url, method, timeout=self.timeout, auth=self.auth, json=json, files=files
+        )
         if requests.codes.ok == req.status_code:
             return req.content if raw else req.json()
         if requests.codes.no_content == req.status_code:
@@ -484,14 +488,17 @@ class Api:  # pylint:disable=too-many-public-methods
         return self._raise_http_error(_url, req)
 
     @staticmethod
-    def _request(url: str, method: str, **kwargs: Any) -> requests.Response:
+    def _request(
+        url: str, method: str, timeout: float | None = None, **kwargs: Any
+    ) -> requests.Response:
         """Call http `method` on 'url'
 
         :param url: url of API.
         :param method: request method
+        :param timeout: seconds before an error, None: never
         :param **kwargs: requests.request additional arguments"""
         try:
-            return requests.request(method, url, timeout=None, **kwargs)
+            return requests.request(method, url, timeout=timeout, **kwargs)
         except Exception:  # show issue with old requests versions
             raise RuntimeError(sys.exc_info())
 

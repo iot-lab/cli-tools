@@ -33,6 +33,7 @@ class FakeApi:  # pylint: disable=too-few-public-methods
     def __init__(self):
         self.answers = {}
         self.requests = []
+        self.timeouts = set()
 
     def method(self, url, method="get", **_):
         """The answer to a request, an exception is raised"""
@@ -55,7 +56,8 @@ def api(monkeypatch):
         "get experiments/421340": WAITING,
     }
 
-    def method(_, *args, **kwargs):
+    def method(self, *args, **kwargs):
+        fake.timeouts.add(self.timeout)
         return fake.method(*args, **kwargs)
 
     monkeypatch.setattr(rest.Api, "method", method)

@@ -206,6 +206,14 @@ def parse_options() -> ArgumentParser:
         default=False,
         help="experiments: include waiting/starting experiments",
     )
+    get_parser.add_argument(
+        "--watch",
+        action="store_true",
+        help=(
+            "with -p, display the experiment on the terminal until its end, "
+            "Ctrl-C to leave"
+        ),
+    )
 
     # ####### LOAD PARSER ###############
     load_parser = subparsers.add_parser(
@@ -1015,6 +1023,9 @@ def get_experiment_parser(opts: argparse.Namespace) -> Any:
 
     user, passwd = auth.get_user_credentials(opts.username, opts.password)
     api = rest.Api(user, passwd)
+    if opts.watch:
+        return _watch_experiment(api, opts)
+
     opts.view = GET_VIEWS.get(opts.get_cmd)
     return _get_experiment(api, opts)
 
@@ -1030,6 +1041,16 @@ def _get_experiment(api: Any, opts: argparse.Namespace) -> Any:
         return experiment.get_active_experiments(api, running_only=not opts.active)
     else:
         return _get_one_experiment(api, opts)
+
+
+def _watch_experiment(api: Any, opts: argparse.Namespace) -> None:
+    """Display the given experiment until its end, or the current one"""
+    if opts.get_cmd != "":
+        raise ValueError("--watch goes with -p/--print")
+    if not (common.on_terminal(opts) and watch.can_display()):
+        raise ValueError("--watch needs a terminal, and no --json nor query")
+    exp_id = helpers.get_current_experiment(api, opts.experiment_id, running_only=False)
+    watch.watch_experiment(api, exp_id)
 
 
 def _get_one_experiment(api: Any, opts: argparse.Namespace) -> Any:
