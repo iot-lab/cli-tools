@@ -22,6 +22,7 @@
 """Status parser"""
 
 import argparse
+import functools
 import sys
 from argparse import ArgumentParser, RawTextHelpFormatter
 from typing import Any
@@ -46,6 +47,8 @@ Examples:
         $ iotlab-status --nodes
     * get available (state=Alive) M3 nodes list on Grenoble site
         $ iotlab-status --nodes --site grenoble --archi m3 --state Alive
+    * see all of them on a terminal, not only the first ones
+        $ iotlab-status --nodes --site grenoble --limit 0
     * get the Yocto images offered by the Grenoble site
         $ iotlab-status --images --site grenoble
     * get testbed running experiments list
@@ -145,6 +148,14 @@ def parse_options() -> ArgumentParser:
         type=lambda x: ("state", x),
         help="testbed nodes list filter by state",
     )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help=(
+            "testbed nodes shown on a terminal, all of them with 0"
+            f" (default: {views.MAX_LINES})"
+        ),
+    )
 
     return parser
 
@@ -159,6 +170,9 @@ def status_parse_and_run(opts: argparse.Namespace) -> Any:
     if opts.command == "images" and set(selection) != {"site"}:
         raise ValueError("--images accepts --site only")
     opts.view = VIEWS[opts.command]
+    if opts.command == "nodes":
+        filters = "--site, --archi and --state"
+        opts.view = functools.partial(opts.view, limit=opts.limit, filters=filters)
     return iotlabcli.status.status_command(api, opts.command, **selection)
 
 

@@ -94,6 +94,11 @@ written as in the ``-l`` option:
 
 ``iotlab-experiment get -p --watch`` displays the experiment until its end.
 
+The long lists are shortened: ``iotlab-status --nodes`` and ``iotlab-experiment
+get --nodes`` show the first 50 nodes, ``iotlab-experiment get --list`` the last
+50 experiments, and how many there are. ``--limit`` changes this number, ``--limit
+0`` shows them all.
+
 In a pipe, a file or ``$(...)``, the commands print the JSON answer of the
 API, for the scripts. ``--json`` prints it on a terminal too, ``--jmespath``
 and ``--format`` query and format it: see FORMAT_OUTPUT_EXAMPLES.md.

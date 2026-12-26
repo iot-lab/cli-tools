@@ -35,7 +35,7 @@ from iotlabcli.parser import node as node_parser
 from iotlabcli.parser import profile as profile_parser
 from iotlabcli.parser import status as status_parser
 from iotlabcli.tests.my_mock import TtyStringIO
-from iotlabcli.tests.views_test import DEPLOYMENT, RSSI, RUNNING
+from iotlabcli.tests.views_test import DEPLOYMENT, RSSI, RUNNING, many_nodes
 
 
 def output(main, command, stdout=None):
@@ -179,6 +179,58 @@ def test_experiment_commands(api, command, request_, answer, expected):
     piped = experiment_output(command, StringIO())
     assert expected not in piped
     json.loads(piped)
+
+
+@pytest.mark.parametrize(
+    "options, shown, query",
+    (
+        ("", 50, "&limit=0&offset=0"),
+        ("--limit 0", 60, "&limit=0&offset=0"),
+        ("--offset 0", 60, "&limit=0&offset=0"),
+        ("--limit 60", 60, "&limit=60&offset=0"),
+        ("--offset 5 --limit 60", 60, "&limit=60&offset=5"),
+    ),
+)
+def test_long_list_of_experiments(api, options, shown, query):
+    """The last experiments on a terminal, the ones chosen, all in the JSON"""
+    answer = {"items": [{**RUNNING, "id": 1000 + num} for num in range(60)]}
+    api.answers["get experiments?state=Running" + query] = answer
+    command = f"get -l --state Running {options}"
+    table = experiment_output(command)
+    assert table.count("rpl-convergence") == shown
+    assert "1059   rpl-convergence" in table
+    assert ("The last 50 of 60 experiments." in table) == (shown == 50)
+    assert json.loads(experiment_output(command, StringIO())) == answer
+
+
+@pytest.mark.parametrize(
+    "main, command, request_, choose",
+    (
+        (experiment_parser.main, "get -n -i 7", "get experiments/7/nodes", ""),
+        (
+            status_parser.main,
+            "--nodes",
+            "get nodes",
+            " --site, --archi and --state choose them.",
+        ),
+    ),
+    ids=["experiment", "testbed"],
+)
+def test_long_list_of_nodes(api, main, command, request_, choose):
+    """The first nodes on a terminal, all of them with --limit 0 and in the JSON"""
+    answer = many_nodes(60)
+    api.answers[request_] = answer
+    table = output(main, command)
+    assert table.count(".lille.iot-lab.info") == 50
+    # the filters are the ones of iotlab-status only
+    assert " ".join(table.split()).endswith(
+        "The first 50 of 60 nodes. --limit 0 shows them all, -ni only their numbers."
+        + choose
+    )
+    assert output(main, command + " --limit 0").count(".lille.iot-lab.info") == 60
+    assert output(main, command + " --limit 5").count(".lille.iot-lab.info") == 5
+    assert json.loads(output(main, command, StringIO())) == answer
+    assert json.loads(output(main, command + " --limit 5 --json")) == answer
 
 
 def test_get_archive(api, tmp_path, monkeypatch):

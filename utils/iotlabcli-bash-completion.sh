@@ -442,8 +442,11 @@ _iotlab_status() {
         --state)
             COMPREPLY=($(compgen -W "${_iotlab_states[*]}" -- "$cur"))
             ;;
+        --limit)
+            # We don't need to complete there
+            ;;
         *)
-            COMPREPLY=($(compgen -W '-h --help -u --username -p --password -v --version -s --sites -n --nodes -ni --nodes-ids -er --experiments-running --site --archi --state --json --jmespath --jp --format --fmt' -- "$cur"))
+            COMPREPLY=($(compgen -W '-h --help -u --username -p --password -v --version -s --sites -n --nodes -ni --nodes-ids -er --experiments-running --site --archi --state --limit --json --jmespath --jp --format --fmt' -- "$cur"))
             ;;
     esac
 }

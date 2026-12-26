@@ -182,12 +182,16 @@ def parse_options() -> ArgumentParser:
         const="start_date",
         help="DEPRECATED: use -p or --print option",
     )
-    get_parser.add_argument(
-        "--offset", default=0, type=int, help="experiment list start index"
-    )
+    get_parser.add_argument("--offset", type=int, help="experiment list start index")
 
     get_parser.add_argument(
-        "--limit", default=0, type=int, help="experiment list maximum length"
+        "--limit",
+        type=int,
+        help=(
+            "experiment list maximum length, or nodes shown on a terminal, all of "
+            f"them with 0 (default on a terminal: the last {views.MAX_LINES} "
+            f"experiments, the first {views.MAX_LINES} nodes)"
+        ),
     )
 
     get_parser.add_argument("--state", help="experiment list state filter")
@@ -1027,6 +1031,11 @@ def get_experiment_parser(opts: argparse.Namespace) -> Any:
         return _watch_experiment(api, opts)
 
     opts.view = GET_VIEWS.get(opts.get_cmd)
+    if opts.view is views.nodes_list:
+        opts.view = functools.partial(opts.view, limit=opts.limit)
+    elif opts.view is views.experiments_list:
+        chosen = opts.limit is not None or opts.offset is not None
+        opts.view = functools.partial(opts.view, chosen=chosen)
     return _get_experiment(api, opts)
 
 
@@ -1034,7 +1043,9 @@ def _get_experiment(api: Any, opts: argparse.Namespace) -> Any:
     """Get what get_cmd asks"""
     # pylint:disable=no-else-return
     if opts.get_cmd == "experiment_list":
-        return experiment.get_experiments_list(api, opts.state, opts.limit, opts.offset)
+        return experiment.get_experiments_list(
+            api, opts.state, opts.limit or 0, opts.offset or 0
+        )
     elif opts.get_cmd in ("start_date", "state"):
         return _get_experiment_attr(api, opts)
     elif opts.get_cmd == "experiments":

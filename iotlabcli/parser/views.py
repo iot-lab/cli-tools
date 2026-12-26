@@ -62,7 +62,12 @@ STATE_STYLES = {
 }
 DATE_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 DATE_NOT_SET = "1970-01-01T00:00:00Z"
+UNKNOWN_POSITION = "-- -- --"
 BAR_WIDTH = 30
+
+# lines of a list of nodes or experiments without --limit: the testbed has more
+# than 1600 nodes, and some users thousands of experiments
+MAX_LINES = 50
 
 # columns never made narrower, and those of numbers
 NO_WRAP = ("Id", "State", "Node", "Duration", "Deployment", "Archi", "Power")
@@ -440,9 +445,20 @@ def _alias_nodes(count: int, mobile: Any) -> str:
 # # # # # # # #
 
 
-def experiments_list(answer: dict[str, Any]) -> RenderableType:
-    """Experiments of the user, one per line"""
-    return _experiments(answer["items"], ("Id", "Name", "State"))
+def experiments_list(answer: dict[str, Any], chosen: bool = False) -> RenderableType:
+    """Experiments of the user, one per line
+    :param chosen: with --limit or --offset, the last ones of the list if not"""
+    items = answer["items"]
+    shown = items if chosen else items[-MAX_LINES:]
+    table = _experiments(shown, ("Id", "Name", "State"))
+    if len(shown) == len(items):
+        return table
+    return Group(
+        table,
+        "",
+        f"The last {len(shown)} of {len(items)} experiments. --limit 0 shows them all,"
+        " --offset and --limit a part of them.",
+    )
 
 
 def testbed_experiments(answer: dict[str, Any]) -> RenderableType:
@@ -577,10 +593,16 @@ def _nodes_lines(nodes: Iterable[str]) -> Group:
 # # # # #
 
 
-def nodes_list(answer: dict[str, Any]) -> RenderableType:
-    """Nodes, one per line"""
+def nodes_list(
+    answer: dict[str, Any], limit: int | None = None, filters: str = ""
+) -> RenderableType:
+    """Nodes, one per line
+    :param limit: number of nodes shown, all of them with 0
+    :param filters: options of the command that choose the nodes"""
     if not answer["items"]:
         return "No node"
+    nodes = sorted(answer["items"], key=_node_key)
+    shown = nodes[: (MAX_LINES if limit is None else limit) or None]
     rows = (
         [
             _text(node["network_address"]),
@@ -588,9 +610,18 @@ def nodes_list(answer: dict[str, Any]) -> RenderableType:
             _state(node["state"]),
             _text(_position(node)),
         ]
-        for node in sorted(answer["items"], key=_node_key)
+        for node in shown
     )
-    return _table(["Node", "Archi", "State", "Position"], rows)
+    table = _table(["Node", "Archi", "State", "Position"], rows)
+    if len(shown) == len(nodes):
+        return table
+    note = (
+        f"The first {len(shown)} of {len(nodes)} nodes. --limit 0 shows them all, "
+        "-ni only their numbers."
+    )
+    if filters:
+        note += f" {filters} choose them."
+    return Group(table, "", note)
 
 
 def _node_key(node: dict[str, Any]) -> tuple[str, str, int]:
@@ -600,7 +631,8 @@ def _node_key(node: dict[str, Any]) -> tuple[str, str, int]:
 
 def _position(node: dict[str, Any]) -> str:
     """Coordinates of a node, in meters"""
-    return " ".join(str(node.get(axis) or "").strip() for axis in "xyz").strip()
+    position = " ".join(str(node.get(axis) or "").strip() for axis in "xyz").strip()
+    return "" if position == UNKNOWN_POSITION else position
 
 
 def experiment_nodes_ids(answer: dict[str, Any]) -> RenderableType:

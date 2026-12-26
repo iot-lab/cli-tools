@@ -67,6 +67,16 @@ def nodes_of(site, archi, *ids):
     return [f"{archi}-{num}.{site}.iot-lab.info" for num in ids]
 
 
+def many_nodes(count):
+    """Answer of the API with this number of nodes, not in their order"""
+    return {
+        "items": [
+            {"network_address": node, "archi": "m3:at86rf231", "state": "Alive"}
+            for node in nodes_of("lille", "m3", *range(count, 0, -1))
+        ]
+    }
+
+
 RPL_ROOT = nodes_of("grenoble", "m3", 1)
 RPL_NODES = nodes_of("grenoble", "m3", 2, 3, 4, 5, 6, 7, 8, 9, 10)
 LINUX = nodes_of("saclay", "a8", 101, 103)
@@ -397,6 +407,32 @@ def test_experiments():
     assert lines(views.experiments_list(answer)) == EXPERIMENTS_LIST.splitlines()
 
 
+@pytest.mark.parametrize(
+    "count, chosen, shown, note",
+    (
+        (50, False, 50, []),
+        (
+            120,
+            False,
+            50,
+            [
+                "The last 50 of 120 experiments. --limit 0 shows them all, --offset and"
+                " --limit a part of them."
+            ],
+        ),
+        (120, True, 120, []),
+    ),
+    ids=["short", "long", "chosen"],
+)
+def test_long_list_of_experiments(count, chosen, shown, note):
+    """The last experiments of a long list, all the ones that are chosen"""
+    answer = {"items": [ended(id=100 + num) for num in range(count)]}
+    output = lines(views.experiments_list(answer, chosen), width=200)
+    ids = [int(line.split()[0]) for line in output[2 : 2 + shown]]
+    assert ids == list(range(100 + count - shown, 100 + count))
+    assert output[2 + shown :] == ([""] + note if note else [])
+
+
 def test_experiment_never_started():
     """No start for an experiment stopped before it"""
     exp = ended("Stopped", effective_duration=0, start_date="1970-01-01T00:00:00Z")
@@ -478,6 +514,44 @@ def test_experiment_nodes():
         ["a8-1.saclay.iot-lab.info", "a8:at86rf231", "Suspected"],
     ]
     assert lines(views.nodes_list({"items": []})) == ["No node"]
+
+
+def test_node_without_position():
+    """The position is unknown, in the words of the API"""
+    node = {**many_nodes(1)["items"][0], "x": "--", "y": "--", "z": "--"}
+    assert rows(views.nodes_list({"items": [node]}))[1] == [
+        "m3-1.lille.iot-lab.info",
+        "m3:at86rf231",
+        "Alive",
+    ]
+
+
+FIRST_NODES = (
+    "The first 50 of 120 nodes. --limit 0 shows them all, -ni only their numbers."
+)
+
+
+@pytest.mark.parametrize(
+    "options, shown, note",
+    (
+        ({}, 50, FIRST_NODES),
+        (
+            {"filters": "--site, --archi and --state"},
+            50,
+            FIRST_NODES + " --site, --archi and --state choose them.",
+        ),
+        ({"limit": 0}, 120, ""),
+        ({"limit": 500}, 120, ""),
+        ({"limit": 10}, 10, FIRST_NODES.replace("50", "10")),
+    ),
+    ids=["default", "filters", "all", "more than all", "limit"],
+)
+def test_long_list_of_nodes(options, shown, note):
+    """The first nodes of a long list, and how to see the other ones"""
+    output = lines(views.nodes_list(many_nodes(120), **options), width=200)
+    names = [line.split()[0] for line in output[2 : 2 + shown]]
+    assert names == nodes_of("lille", "m3", *range(1, shown + 1))
+    assert output[2 + shown :] == (["", note] if note else [])
 
 
 def test_experiment_nodes_ids():
