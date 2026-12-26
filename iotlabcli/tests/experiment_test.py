@@ -747,6 +747,11 @@ class TestExperimentWait(CommandMock):
             RuntimeError, experiment.wait_experiment, self.api, 123, step=0
         )
 
+        # Stopped by the user, or in error for OAR: the API names both Stopped
+        self.wait_ret = ["Waiting", "Stopped"]
+        with self.assertRaisesRegex(RuntimeError, "already in state 'Stopped'"):
+            experiment.wait_experiment(self.api, 123, step=0, timeout=0.5)
+
         # Timeout
         self.wait_ret = []
         self.assertRaises(
