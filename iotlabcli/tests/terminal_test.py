@@ -60,7 +60,7 @@ def test_get_experiment(api):
     """The experiment and its deployment on a terminal"""
     shown = experiment_output("get -p -i 421337")
     assert "Experiment 421337  rpl-convergence  Running" in shown
-    assert "12: 11 ready, 1 failed" in shown
+    assert "12: 11 success, 1 failed" in shown
     assert api.requests == [
         "get experiments/421337",
         "get experiments/421337/deployment",
@@ -95,7 +95,7 @@ def test_get_experiment_without_deployment(api, code):
     api.answers["get experiments/421337/deployment"] = http_error(code)
     shown = experiment_output("get -p -i 421337")
     assert "Experiment 421337  rpl-convergence  Running" in shown
-    assert "ready" not in shown
+    assert "success" not in shown
 
 
 def test_get_experiment_unknown_answer(api):
@@ -147,7 +147,7 @@ def test_get_experiment_waiting(api):
             {"items": [{"grenoble": {"m3": "1-3"}}]},
             "grenoble   m3      1-3",
         ),
-        ("get -d -i 7", "get experiments/7/deployment", DEPLOYMENT, "11 ready"),
+        ("get -d -i 7", "get experiments/7/deployment", DEPLOYMENT, "11 success"),
         ("stop -i 7", "delete experiments/7", {"id": 7, "status": "Ok"}, "7: Ok"),
         ("reload -i 7", "post experiments/7/reload", {"id": 8}, "8 submitted"),
         (

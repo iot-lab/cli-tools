@@ -10,7 +10,7 @@ Changelog
   pipe, a file or ``$(...)``, and with --jmespath or --format. ``--json``
   prints it on a terminal too: for a script that gives a terminal to the
   commands (``ssh -t``)
-- iotlab-experiment get -p: the nodes ready and the failed ones, on a
+- iotlab-experiment get -p: the result of the deployment of the nodes, on a
   terminal
 - iotlab-experiment get -p --watch: displays an experiment until its end
 - on a terminal, the lists of nodes and experiments are shortened: the first 50

@@ -63,6 +63,8 @@ STATE_STYLES = {
 DATE_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 DATE_NOT_SET = "1970-01-01T00:00:00Z"
 UNKNOWN_POSITION = "-- -- --"
+# result 0 of the deployment of a node, the word of the web portal
+DEPLOYED = "success"
 BAR_WIDTH = 30
 
 # lines of a list of nodes or experiments without --limit: the testbed has more
@@ -306,17 +308,17 @@ def _start_fact(exp: dict[str, Any]) -> tuple[str, str]:
 def _nodes_fact(
     exp: dict[str, Any], deployment: dict[str, list[str]] | None
 ) -> RenderableType:
-    """Number of nodes, and of the ones ready"""
+    """Number of nodes, and the result of their deployment"""
     count = sum(
         node["nbnodes"] if isinstance(node, dict) else 1 for node in exp["nodes"]
     )
     if not deployment:
         return str(count)
-    ready = Text(f"{len(deployment.get('0', ()))} ready", "green")
+    success = Text(f"{len(deployment.get('0', ()))} {DEPLOYED}", "green")
     failed = sum(len(nodes) for code, nodes in deployment.items() if code != "0")
     if not failed:
-        return ready
-    return Text.assemble(f"{count}: ", ready, ", ", (f"{failed} failed", "bold red"))
+        return success
+    return Text.assemble(f"{count}: ", success, ", ", (f"{failed} failed", "bold red"))
 
 
 def _scripts_facts(exp: dict[str, Any]) -> list[tuple[str, RenderableType]]:
@@ -353,7 +355,7 @@ def _nodes_columns(
     """{title: {node: cell}}, without the columns that have nothing to show"""
     columns = {
         "Deployment": {
-            node: ("ready", "green") if code == "0" else ("failed", "bold red")
+            node: (DEPLOYED, "green") if code == "0" else ("failed", "bold red")
             for code, nodes in (deployment or {}).items()
             for node in nodes
         },
@@ -573,7 +575,7 @@ def _script_result(code: int, output: str) -> Text:
 
 def deployment_results(answer: dict[str, list[str]]) -> RenderableType:
     """Nodes per result of the deployment of an experiment"""
-    return nodes_results(answer, "ready")
+    return nodes_results(answer, DEPLOYED)
 
 
 def _result(code: int, count: int, done: str) -> Text:

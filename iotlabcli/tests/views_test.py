@@ -163,21 +163,23 @@ def test_experiment_running():
         # without colors, only the time spent is drawn in the bar
         "Time     ============                    12 of 30 min, ends at 14:32",
         "Started  14:02 (submitted at 14:01)",
-        "Nodes    12: 11 ready, 1 failed",
+        "Nodes    12: 11 success, 1 failed",
         "",
         "Site       Archi   Nodes      Deployment   Firmware       Profile",
         "---------------------------------------------------------------------",
-        "grenoble   m3      1          ready        rpl-root.elf   consumption",
-        "grenoble   m3      2-6+8-10   ready        rpl-node.elf",
+        "grenoble   m3      1          success      rpl-root.elf   consumption",
+        "grenoble   m3      2-6+8-10   success      rpl-node.elf",
         "grenoble   m3      7          failed       rpl-node.elf",
-        "saclay     a8      101+103    ready",
+        "saclay     a8      101+103    success",
     ]
 
 
 def test_experiment_deployed():
-    """All the nodes are ready"""
+    """The deployment is a success on all the nodes"""
     deployment = {"0": RUNNING["nodes"]}
-    assert ["Nodes", "12 ready"] in rows(views.experiment_details(RUNNING, deployment))
+    assert ["Nodes", "12 success"] in rows(
+        views.experiment_details(RUNNING, deployment)
+    )
 
 
 def test_experiment_finishing():
@@ -579,7 +581,7 @@ def test_nodes_results():
         "1 failed  grenoble,m3,7",
     ]
     assert rows(views.deployment_results({"0": RPL_ROOT, "1": []})) == [
-        ["1 ready", "grenoble,m3,1"]
+        ["1 success", "grenoble,m3,1"]
     ]
     assert rows(views.nodes_results({"2": ["grenoble.iot-lab.info"]})) == [
         ["1 failed (2)", "grenoble.iot-lab.info"]

@@ -83,14 +83,14 @@ written as in the ``-l`` option:
 
     Time     ============                    12 of 30 min, ends at 14:32
     Started  14:02 (submitted at 14:01)
-    Nodes    12: 11 ready, 1 failed
+    Nodes    12: 11 success, 1 failed
 
     Site       Archi   Nodes      Deployment   Firmware       Profile
     ---------------------------------------------------------------------
-    grenoble   m3      1          ready        rpl-root.elf   consumption
-    grenoble   m3      2-6+8-10   ready        rpl-node.elf
+    grenoble   m3      1          success      rpl-root.elf   consumption
+    grenoble   m3      2-6+8-10   success      rpl-node.elf
     grenoble   m3      7          failed       rpl-node.elf
-    saclay     a8      101+103    ready
+    saclay     a8      101+103    success
 
 ``iotlab-experiment get -p --watch`` displays the experiment until its end.
 

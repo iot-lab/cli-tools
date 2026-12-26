@@ -84,7 +84,7 @@ def test_watch_until_the_end(steps, api):
     assert states(shown) == ["Waiting", "Running", "Running", "Terminated"]
     assert "expected to start at" in shown[0]
     assert "Ctrl-C to leave" in shown[1]
-    assert "11 ready, 1 failed" in shown[1]
+    assert "11 success, 1 failed" in shown[1]
     assert "Ctrl-C to leave" not in shown[-1]
     assert waited == [5, 5, 5]
     assert api.requests.count(EXPERIMENT) == 4
