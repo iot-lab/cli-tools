@@ -218,6 +218,33 @@ def test_watch_on_a_dumb_terminal(api, capsys):
     assert not api.requests
 
 
+@pytest.mark.parametrize("stdout", (None, StringIO()), ids=["cell", "variable"])
+def test_watch_in_a_notebook(api, steps, capsys, monkeypatch, stdout):
+    """A notebook cell is a terminal that is not redrawn: each drawing would be
+    added to the others"""
+    steps(RUNNING, ended())
+    monkeypatch.setenv("TERM", "xterm-color")
+    monkeypatch.setenv("GIT_PAGER", "cat")
+    with pytest.raises(SystemExit) as exit_err:
+        experiment_output(WATCH, stdout)
+    assert exit_err.value.code == 2
+    error = capsys.readouterr().err
+    assert "--watch needs a terminal, not a notebook cell" in error
+    assert "File > New > Terminal" in error
+    assert not api.requests
+
+
+@pytest.mark.parametrize("term, pager", (("xterm-color", None), ("xterm", "cat")))
+def test_watch_on_a_terminal_as_a_notebook(steps, monkeypatch, term, pager):
+    """A real terminal can have one of the variables of a notebook"""
+    steps(RUNNING, ended())
+    monkeypatch.setenv("TERM", term)
+    monkeypatch.delenv("GIT_PAGER", raising=False)
+    if pager:
+        monkeypatch.setenv("GIT_PAGER", pager)
+    assert states(displays()) == ["Running", "Terminated"]
+
+
 def test_watch_of_an_experiment_only(api, capsys):
     """--watch goes with -p"""
     with pytest.raises(SystemExit):

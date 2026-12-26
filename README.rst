@@ -93,6 +93,7 @@ written as in the ``-l`` option:
     saclay     a8      101+103    success
 
 ``iotlab-experiment get -p --watch`` displays the experiment until its end.
+It needs a terminal: a notebook cell is not redrawn.
 
 The long outputs are shortened, with a note that tells it: the nodes of
 ``iotlab-status --nodes`` and ``iotlab-experiment get --nodes`` stop at the first

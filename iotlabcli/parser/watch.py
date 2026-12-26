@@ -21,6 +21,7 @@
 
 """Display of an experiment until its end, and its deployment"""
 
+import os
 import time
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -38,6 +39,10 @@ from iotlabcli.parser import common, views
 STEP = 5
 # seconds before a request without answer is given up
 TIMEOUT = 30
+
+# Given by ipykernel to the commands of the notebook cells, the terminal of
+# JupyterLab does not have them
+NOTEBOOK_CELL = {"TERM": "xterm-color", "GIT_PAGER": "cat"}
 
 
 def deployment(api: Any, exp: dict[str, Any]) -> dict[str, list[str]] | None:
@@ -116,6 +121,12 @@ class WatchedExperiment:
             f"Experiment {self.exp_id} was {self.last.state} at {self.last.hour},"
             " no answer of the API since"
         )
+
+
+def in_notebook() -> bool:
+    """In a notebook cell: a terminal, but each drawing is added to the others
+    instead of replacing the last one"""
+    return all(os.environ.get(name) == value for name, value in NOTEBOOK_CELL.items())
 
 
 def can_display() -> bool:

@@ -12,7 +12,8 @@ Changelog
   commands (``ssh -t``)
 - iotlab-experiment get -p: the result of the deployment of the nodes, on a
   terminal
-- iotlab-experiment get -p --watch: displays an experiment until its end
+- iotlab-experiment get -p --watch: displays an experiment until its end, in a
+  terminal and not in a notebook cell
 - on a terminal, the long outputs are shortened: the first 50 nodes, the last 50
   experiments, the first numbers of each group in iotlab-status --nodes-ids.
   ``--limit 0`` shows everything, iotlab-status has a --limit option for it

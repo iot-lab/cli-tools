@@ -1058,6 +1058,11 @@ def _watch_experiment(api: Any, opts: argparse.Namespace) -> None:
     """Display the given experiment until its end, or the current one"""
     if opts.get_cmd != "":
         raise ValueError("--watch goes with -p/--print")
+    if watch.in_notebook():
+        raise ValueError(
+            "--watch needs a terminal, not a notebook cell"
+            " (JupyterLab: File > New > Terminal)"
+        )
     if not (common.on_terminal(opts) and watch.can_display()):
         raise ValueError("--watch needs a terminal, and no --json nor query")
     exp_id = helpers.get_current_experiment(api, opts.experiment_id, running_only=False)
