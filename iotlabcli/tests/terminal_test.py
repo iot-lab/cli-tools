@@ -35,7 +35,13 @@ from iotlabcli.parser import node as node_parser
 from iotlabcli.parser import profile as profile_parser
 from iotlabcli.parser import status as status_parser
 from iotlabcli.tests.my_mock import TtyStringIO
-from iotlabcli.tests.views_test import DEPLOYMENT, RSSI, RUNNING, many_nodes
+from iotlabcli.tests.views_test import (
+    DEPLOYMENT,
+    RSSI,
+    RUNNING,
+    many_nodes,
+    many_nodes_ids,
+)
 
 
 def output(main, command, stdout=None):
@@ -336,6 +342,31 @@ def test_status(api, command, request_, answer, expected):
     assert expected in output(status_parser.main, command)
     assert json.loads(output(status_parser.main, command, StringIO())) == answer
     assert json.loads(output(status_parser.main, f"{command} --json")) == answer
+
+
+@pytest.mark.parametrize(
+    "command, request_, answer, expected",
+    (
+        ("--nodes-ids", "get nodes/ids", many_nodes_ids(8), ("+...", "+197+199")),
+        (
+            "--experiments-running",
+            "get experiments/running",
+            {"items": [{**RUNNING, "id": 100 + num} for num in range(60)]},
+            ("The last 50 of 60 experiments.", "109   rpl-convergence"),
+        ),
+    ),
+    ids=["nodes ids", "experiments"],
+)
+def test_long_status(api, command, request_, answer, expected):
+    """A part of a long output on a terminal, all with --limit 0 and in the JSON"""
+    shown, hidden = expected
+    api.answers[request_] = answer
+    table = output(status_parser.main, command)
+    assert shown in table and hidden not in table
+    table = output(status_parser.main, command + " --limit 0")
+    assert shown not in table and hidden in table
+    assert json.loads(output(status_parser.main, command, StringIO())) == answer
+    assert json.loads(output(status_parser.main, command + " --json")) == answer
 
 
 def test_node(api):

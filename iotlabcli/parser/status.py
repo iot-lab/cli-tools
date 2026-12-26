@@ -60,11 +60,13 @@ Examples:
 # What a person sees of the results
 VIEWS: dict[str, common.View] = {
     "sites": views.sites_list,
-    "nodes": views.nodes_list,
+    "nodes": views.testbed_nodes,
     "nodes-ids": views.testbed_nodes_ids,
     "experiments": views.testbed_experiments,
     "images": views.site_images,
 }
+# the ones that --limit shortens
+LONG_VIEWS = ("nodes", "nodes-ids", "experiments")
 
 
 def parse_options() -> ArgumentParser:
@@ -152,7 +154,7 @@ def parse_options() -> ArgumentParser:
         "--limit",
         type=int,
         help=(
-            "testbed nodes shown on a terminal, all of them with 0"
+            "lines of a long list shown on a terminal, all of them with 0"
             f" (default: {views.MAX_LINES})"
         ),
     )
@@ -170,9 +172,8 @@ def status_parse_and_run(opts: argparse.Namespace) -> Any:
     if opts.command == "images" and set(selection) != {"site"}:
         raise ValueError("--images accepts --site only")
     opts.view = VIEWS[opts.command]
-    if opts.command == "nodes":
-        filters = "--site, --archi and --state"
-        opts.view = functools.partial(opts.view, limit=opts.limit, filters=filters)
+    if opts.command in LONG_VIEWS:
+        opts.view = functools.partial(opts.view, limit=opts.limit)
     return iotlabcli.status.status_command(api, opts.command, **selection)
 
 

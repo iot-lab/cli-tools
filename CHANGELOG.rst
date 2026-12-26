@@ -13,9 +13,9 @@ Changelog
 - iotlab-experiment get -p: the result of the deployment of the nodes, on a
   terminal
 - iotlab-experiment get -p --watch: displays an experiment until its end
-- on a terminal, the lists of nodes and experiments are shortened: the first 50
-  nodes, the last 50 experiments. ``--limit 0`` shows them all, iotlab-status
-  has a --limit option for it
+- on a terminal, the long outputs are shortened: the first 50 nodes, the last 50
+  experiments, the first numbers of each group in iotlab-status --nodes-ids.
+  ``--limit 0`` shows everything, iotlab-status has a --limit option for it
 - iotlab-experiment wait ends when the experiment is stopped, or fails to
   start: it waited until its timeout
 - Api.timeout: seconds before a request without answer is an error, never by

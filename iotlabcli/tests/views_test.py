@@ -457,6 +457,24 @@ def test_experiments_of_the_testbed():
 
 
 @pytest.mark.parametrize(
+    "limit, shown, note",
+    (
+        (None, 50, "The last 50 of 60 experiments. --limit 0 shows them all."),
+        (0, 60, ""),
+        (3, 3, "The last 3 of 60 experiments. --limit 0 shows them all."),
+    ),
+    ids=["default", "all", "limit"],
+)
+def test_many_experiments_of_the_testbed(limit, shown, note):
+    """The last experiments that run"""
+    answer = {"items": [{**RUNNING, "id": 100 + num} for num in range(60)]}
+    output = lines(views.testbed_experiments(answer, limit), width=100)
+    ids = [int(line.split()[0]) for line in output[2 : 2 + shown]]
+    assert ids == list(range(160 - shown, 160))
+    assert output[2 + shown :] == (["", note] if note else [])
+
+
+@pytest.mark.parametrize(
     "view",
     (views.experiments_list, views.testbed_experiments, views.active_experiments),
 )
@@ -681,6 +699,54 @@ def test_testbed_nodes_ids():
         ["grenoble", "m3:at86rf231", "Suspected", "2", "4+9"],
     ]
     assert lines(views.testbed_nodes_ids({"items": []})) == ["No node"]
+
+
+# 100 nodes, 9 lines of numbers on a terminal of 80 columns
+ODD_NODES = "+".join(str(num) for num in range(1, 200, 2))
+
+
+def many_nodes_ids(count):
+    """Answer of the API with this number of groups of 100 nodes"""
+    states = [{"state": "Alive", "ids": ODD_NODES}]
+    archis = [{"archi": f"archi{num:02}", "states": states} for num in range(count)]
+    return {"items": [{"site": "grenoble", "archis": archis}]}
+
+
+NUMBERS_CUT = (
+    "Some numbers are not shown. --limit 0 shows them all, --site, --archi and --state"
+    " choose the nodes."
+)
+
+
+@pytest.mark.parametrize(
+    "count, limit, width, cut",
+    (
+        (5, None, 80, False),
+        (8, None, 80, True),
+        (8, None, 600, False),
+        (8, 0, 80, False),
+        (8, 100, 80, False),
+        (1, 5, 80, True),
+    ),
+    ids=["short", "long", "wide terminal", "all", "higher limit", "lower limit"],
+)
+def test_long_testbed_nodes_ids(count, limit, width, cut):
+    """All the numbers, or one line per group when there would be too many lines"""
+    output = lines(views.testbed_nodes_ids(many_nodes_ids(count), limit), width)
+    table = "\n".join(output).partition("\n\n")[0].splitlines()[2:]
+    numbers = "".join(line.split()[-1] for line in table)
+    if not cut:
+        assert numbers == ODD_NODES * count
+        assert NUMBERS_CUT not in " ".join(output)
+        return
+    assert len(table) == count
+    for num, line in enumerate(table):
+        site, archi, state, nodes, ids = line.split()
+        assert (site, archi, state) == ("grenoble", f"archi{num:02}", "Alive")
+        assert nodes == "100"
+        assert ids.startswith("1+3+5+") and ids.endswith("+...")
+        assert len(line) <= width
+    assert " ".join(output).endswith(NUMBERS_CUT)
 
 
 def test_site_images():

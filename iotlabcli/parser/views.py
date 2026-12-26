@@ -67,9 +67,11 @@ UNKNOWN_POSITION = "-- -- --"
 DEPLOYED = "success"
 BAR_WIDTH = 30
 
-# lines of a list of nodes or experiments without --limit: the testbed has more
-# than 1600 nodes, and some users thousands of experiments
+# lines of the long outputs without --limit: the testbed has more than 1600
+# nodes, and some users thousands of experiments
 MAX_LINES = 50
+# options of iotlab-status that choose the nodes
+TESTBED_FILTERS = "--site, --archi and --state"
 
 # columns never made narrower, and those of numbers
 NO_WRAP = ("Id", "State", "Node", "Duration", "Deployment", "Archi", "Power")
@@ -96,11 +98,13 @@ def _state(value: str) -> Text:
 
 class _Nodes:  # pylint: disable=too-few-public-methods
     """Numbers of nodes in the short format, on several lines when they are
-    too long: cut after a '+', never in a number"""
+    too long: cut after a '+', never in a number
+    :param one_line: the first ones on one line, then ..."""
 
-    def __init__(self, nodes: str) -> None:
+    def __init__(self, nodes: str, one_line: bool = False) -> None:
         self.nodes = nodes
         self.parts = re.findall(r"[^+]+\+?", nodes)
+        self.one_line = one_line
 
     def _cut(self, width: int) -> Iterator[str]:
         line = ""
@@ -112,7 +116,10 @@ class _Nodes:  # pylint: disable=too-few-public-methods
         yield line
 
     def __rich_console__(self, _: Console, options: ConsoleOptions) -> Iterator[Text]:
-        yield _lines(self._cut(options.max_width))
+        lines = list(self._cut(options.max_width))
+        if self.one_line and len(lines) > 1:
+            lines = [list(self._cut(options.max_width - 3))[0] + "..."]
+        yield _lines(lines)
 
     def __rich_measure__(self, _: Console, options: ConsoleOptions) -> Measurement:
         longest = max((len(part) for part in self.parts), default=0)
@@ -136,6 +143,21 @@ class _Table(Table):
             for column in self.columns:
                 column.no_wrap = False
         yield from super().__rich_console__(console, options)
+
+
+class _ShortenedTable:  # pylint: disable=too-few-public-methods
+    """A table, or a shorter one and a note when it has too many lines"""
+
+    def __init__(self, table: Table, shorter: Table, note: str, limit: int) -> None:
+        self.table = table
+        self.shorter = Group(shorter, "", note)
+        self.limit = limit
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> Iterator[RenderableType]:
+        fits = len(console.render_lines(self.table, options)) <= self.limit
+        yield self.table if fits else self.shorter
 
 
 def _table(columns: Sequence[str], rows: Iterable[Sequence[RenderableType]]) -> Table:
@@ -450,22 +472,40 @@ def _alias_nodes(count: int, mobile: Any) -> str:
 def experiments_list(answer: dict[str, Any], chosen: bool = False) -> RenderableType:
     """Experiments of the user, one per line
     :param chosen: with --limit or --offset, the last ones of the list if not"""
-    items = answer["items"]
-    shown = items if chosen else items[-MAX_LINES:]
-    table = _experiments(shown, ("Id", "Name", "State"))
+    columns = ("Id", "Name", "State")
+    if chosen:
+        return _experiments(answer["items"], columns)
+    more = ", --offset and --limit a part of them"
+    return _last_experiments(answer["items"], columns, MAX_LINES, more)
+
+
+def testbed_experiments(
+    answer: dict[str, Any], limit: int | None = None
+) -> RenderableType:
+    """Experiments of all the users, one per line
+    :param limit: number of experiments shown, the last ones, all of them with 0"""
+    columns = ("Id", "Name", "User", "State")
+    return _last_experiments(answer["items"], columns, _limit(limit))
+
+
+def _limit(limit: int | None) -> int:
+    """Value of --limit, the default one if it is not given"""
+    return MAX_LINES if limit is None else limit
+
+
+def _last_experiments(
+    items: list[dict[str, Any]], columns: Sequence[str], limit: int, more: str = ""
+) -> RenderableType:
+    """Table of the last experiments, and how many there are
+    :param more: what the other options show, after --limit 0"""
+    shown = items[-limit:]
+    table = _experiments(shown, columns)
     if len(shown) == len(items):
         return table
-    return Group(
-        table,
-        "",
-        f"The last {len(shown)} of {len(items)} experiments. --limit 0 shows them all,"
-        " --offset and --limit a part of them.",
+    note = (
+        f"The last {len(shown)} of {len(items)} experiments. --limit 0 shows them all"
     )
-
-
-def testbed_experiments(answer: dict[str, Any]) -> RenderableType:
-    """Experiments of all the users, one per line"""
-    return _experiments(answer["items"], ("Id", "Name", "User", "State"))
+    return Group(table, "", f"{note}{more}.")
 
 
 def _experiments(items: list[dict[str, Any]], columns: Sequence[str]) -> RenderableType:
@@ -604,7 +644,7 @@ def nodes_list(
     if not answer["items"]:
         return "No node"
     nodes = sorted(answer["items"], key=_node_key)
-    shown = nodes[: (MAX_LINES if limit is None else limit) or None]
+    shown = nodes[: _limit(limit) or None]
     rows = (
         [
             _text(node["network_address"]),
@@ -624,6 +664,11 @@ def nodes_list(
     if filters:
         note += f" {filters} choose them."
     return Group(table, "", note)
+
+
+def testbed_nodes(answer: dict[str, Any], limit: int | None = None) -> RenderableType:
+    """Nodes of the testbed, one per line"""
+    return nodes_list(answer, limit, TESTBED_FILTERS)
 
 
 def _node_key(node: dict[str, Any]) -> tuple[str, str, int]:
@@ -653,8 +698,11 @@ def experiment_nodes_ids(answer: dict[str, Any]) -> RenderableType:
     )
 
 
-def testbed_nodes_ids(answer: dict[str, Any]) -> RenderableType:
-    """Nodes of the testbed by site, archi and state, their numbers as in -l"""
+def testbed_nodes_ids(
+    answer: dict[str, Any], limit: int | None = None
+) -> RenderableType:
+    """Nodes of the testbed by site, archi and state, their numbers as in -l
+    :param limit: with more lines, the first numbers only, all of them with 0"""
     rows = sorted(
         (item["site"], archi["archi"], state["state"], state["ids"])
         for item in answer["items"]
@@ -663,6 +711,22 @@ def testbed_nodes_ids(answer: dict[str, Any]) -> RenderableType:
     )
     if not rows:
         return "No node"
+    table = _groups_table(rows)
+    if limit == 0:
+        return table
+    note = (
+        "Some numbers are not shown. --limit 0 shows them all, "
+        f"{TESTBED_FILTERS} choose the nodes."
+    )
+    return _ShortenedTable(
+        table, _groups_table(rows, one_line=True), note, _limit(limit)
+    )
+
+
+def _groups_table(
+    groups: Iterable[tuple[str, str, str, str]], one_line: bool = False
+) -> Table:
+    """Table of groups of nodes: site, archi, state and numbers"""
     return _table(
         ["Site", "Archi", "State", "Count", "Nodes"],
         (
@@ -671,9 +735,9 @@ def testbed_nodes_ids(answer: dict[str, Any]) -> RenderableType:
                 _text(archi),
                 _state(state),
                 str(len(common.expand_short_nodes_list(ids))),
-                _Nodes(ids),
+                _Nodes(ids, one_line),
             ]
-            for site, archi, state, ids in rows
+            for site, archi, state, ids in groups
         ),
     )
 
