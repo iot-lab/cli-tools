@@ -24,12 +24,14 @@
 import argparse
 import contextlib
 import errno
+import itertools
 import os
+import re
 import sys
 from argparse import ArgumentParser
 from collections import OrderedDict
-from collections.abc import Callable, Generator
-from typing import Any
+from collections.abc import Callable, Generator, Iterable
+from typing import Any, NamedTuple
 
 # pylint: disable=wrong-import-order
 try:
@@ -40,11 +42,15 @@ except ImportError:  # pragma: no cover
     from urllib2 import HTTPError
 
 import jmespath
+from rich.console import Console, RenderableType
 
 import iotlabcli
 from iotlabcli import helpers, rest
 
 DOMAIN_DNS = "iot-lab.info"
+
+# What a person sees of the answer of the API to a command
+View = Callable[[Any], RenderableType]
 
 
 def domain_dns() -> str:
@@ -82,9 +88,28 @@ def add_version(parser: ArgumentParser) -> None:
     )
 
 
+def _add_json_argument(parser: Any, default: bool | str = False) -> None:
+    """Add '--json' argument"""
+    parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        default=default,
+        help="print the JSON answer of the API, as when the output is not a terminal",
+    )
+
+
+def add_json_to_commands(parsers: Iterable[ArgumentParser]) -> None:
+    """Accept '--json' after the name of these sub-commands too"""
+    for parser in parsers:
+        # not given there, the value given before the name is kept
+        _add_json_argument(parser, default=argparse.SUPPRESS)
+
+
 def add_output_formatter(parser: ArgumentParser) -> None:
-    """Add '--jmespath' argument"""
+    """Add '--json', '--jmespath' and '--format' arguments"""
     group = parser.add_argument_group("Output Format")
+    _add_json_argument(group)
     group.add_argument(
         "--jmespath",
         "--jp",
@@ -180,6 +205,51 @@ def print_result(  # noqa: C901
             raise err
 
 
+def on_terminal(opts: argparse.Namespace) -> bool:
+    """A person reads the output: a terminal, no --json, --jmespath nor
+    --format. The scripts read a pipe, a file or $(...): they get the JSON"""
+    if opts.json_output or opts.jmespath is not None or opts.format is not None:
+        return False
+    # None: closed by the caller (command >&-)
+    return sys.stdout is not None and sys.stdout.isatty()
+
+
+def console() -> Console:
+    """The terminal, the texts printed as they are"""
+    return Console(markup=False, emoji=False, highlight=False)
+
+
+def show(view: RenderableType) -> None:
+    """Print a view on the terminal"""
+    console().print(view)
+
+
+# Errors of a view, or of its data, with a result they do not know: the one of
+# another version of the API, or of a proxy
+UNKNOWN_RESULT = (AttributeError, LookupError, TypeError, ValueError)
+
+
+def _show_result(result: Any, view: View) -> bool:
+    """Show the view of a result; False when the view does not know it"""
+    try:
+        shown = view(result)
+    except UNKNOWN_RESULT:
+        return False
+    show(shown)
+    return True
+
+
+def output_result(result: Any, opts: argparse.Namespace) -> None:
+    """Show the result of a command on a terminal with its view (opts.view),
+    print it elsewhere, and without a view"""
+    if result is None:
+        return
+    view = getattr(opts, "view", None)
+    if view is not None and on_terminal(opts) and _show_result(result, view):
+        return
+    print_result(result, opts.jmespath, opts.format)
+
+
 @contextlib.contextmanager
 def catch_missing_auth_cli() -> Generator[None, None, None]:
     """Catch HTTPError 401 and display a message on missing iotlab-auth."""
@@ -220,7 +290,7 @@ def main_cli(  # noqa: C901
     except KeyboardInterrupt:  # pragma: no cover
         print("\nStopped.", file=sys.stderr)
     else:
-        print_result(result, parser_opts.jmespath, parser_opts.format)
+        output_result(result, parser_opts)
         return
     sys.exit(1)
 
@@ -350,6 +420,61 @@ def expand_short_nodes_list(nodes_str: str) -> list[int]:
     except ValueError:
         # invalid: 6-3 or 6-7-8 or non int values
         raise ValueError(f"Invalid nodes list: {nodes_str} ([0-9+-])")
+
+
+def short_nodes_list(nodes: Iterable[int]) -> str:
+    """Nodes numbers in the short format, the inverse of expand_short_nodes_list
+
+    >>> short_nodes_list([1, 2, 3, 4, 6, 8, 7])
+    '1-4+6-8'
+    >>> short_nodes_list([12])
+    '12'
+    """
+    ranges = []
+    # the numbers that follow each other have the same distance to their rank
+    for _, items in itertools.groupby(
+        enumerate(sorted(nodes)), lambda item: item[1] - item[0]
+    ):
+        numbers = [str(number) for _, number in items]
+        ranges.append("-".join(dict.fromkeys((numbers[0], numbers[-1]))))
+    return "+".join(ranges)
+
+
+NODE_RE = re.compile(r"(?P<archi>[^.]+)-(?P<id>\d+)\.(?P<site>[^.]+)")
+
+
+class NodesGroup(NamedTuple):
+    """Nodes of a site and an archi, their numbers in the short format. For a
+    name that is not the one of a node, the name only, as the numbers"""
+
+    site: str
+    archi: str
+    ids: str
+
+    def __str__(self) -> str:
+        """The nodes as in the -l option: grenoble,m3,1-4+6"""
+        return ",".join(filter(None, self))
+
+
+def nodes_groups(nodes: Iterable[str]) -> list[NodesGroup]:
+    """Group nodes by site and archi, the inverse of nodes_list_from_info
+
+    >>> [str(group) for group in nodes_groups(
+    ...     ["m3-1.lille.iot-lab.info", "m3-2.lille.iot-lab.info"])]
+    ['lille,m3,1-2']
+    """
+    numbers: dict[tuple[str, str], list[int]] = {}
+    others = []
+    for node in nodes:
+        name = NODE_RE.match(node)
+        if name is None:
+            others.append(NodesGroup("", "", node))
+        else:
+            ids = numbers.setdefault((name["site"], name["archi"]), [])
+            ids.append(int(name["id"]))
+    return sorted(others) + [
+        NodesGroup(*key, short_nodes_list(ids)) for key, ids in sorted(numbers.items())
+    ]
 
 
 def add_nodes_selection_list(parser: ArgumentParser) -> None:

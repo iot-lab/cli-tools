@@ -1,0 +1,556 @@
+# -*- coding:utf-8 -*-
+
+# This file is a part of IoT-LAB cli-tools
+# Copyright (C) 2015 INRIA (Contact: admin@iot-lab.info)
+# Contributor(s) : see AUTHORS file
+#
+# This software is governed by the CeCILL license under French law
+# and abiding by the rules of distribution of free software.  You can  use,
+# modify and/ or redistribute the software under the terms of the CeCILL
+# license as circulated by CEA, CNRS and INRIA at the following URL
+# http://www.cecill.info.
+#
+# As a counterpart to the access to the source code and  rights to copy,
+# modify and redistribute granted by the license, users are provided only
+# with a limited warranty  and the software's author,  the holder of the
+# economic rights,  and the successive licensors  have only  limited
+# liability.
+#
+# The fact that you are presently reading this means that you have had
+# knowledge of the CeCILL license and that you accept its terms.
+
+"""Test the iotlabcli.parser.views module"""
+
+import re
+import time
+from datetime import date
+from io import StringIO
+
+import pytest
+from rich.console import Console
+
+from iotlabcli.parser import views
+
+# the lines drawn by rich (box drawing characters), in ASCII for the tests
+ASCII = str.maketrans({0x2500: "-", 0x2501: "=", 0x2578: "=", 0x257A: "="})
+
+
+@pytest.fixture(autouse=True)
+def december_in_paris(monkeypatch):
+    """The dates of the API are UTC, shown in the local time"""
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    monkeypatch.setattr(views, "today", lambda: date(2026, 12, 26))
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def lines(view, width=80):
+    """Lines of a view on a terminal of 80 columns, without colors"""
+    out = StringIO()
+    Console(file=out, width=width, color_system=None, markup=False).print(view)
+    return [line.rstrip() for line in out.getvalue().translate(ASCII).splitlines()]
+
+
+def rows(view, width=80):
+    """Cells of the lines of a view, without the empty and drawn lines"""
+    return [
+        re.split(r" {2,}", line.strip())
+        for line in lines(view, width)
+        if line.strip(" -")
+    ]
+
+
+def nodes_of(site, archi, *ids):
+    """Network addresses of nodes"""
+    return [f"{archi}-{num}.{site}.iot-lab.info" for num in ids]
+
+
+RPL_ROOT = nodes_of("grenoble", "m3", 1)
+RPL_NODES = nodes_of("grenoble", "m3", 2, 3, 4, 5, 6, 7, 8, 9, 10)
+LINUX = nodes_of("saclay", "a8", 101, 103)
+
+RUNNING = {
+    "effective_duration": 12,
+    "firmwareassociations": [
+        {"firmwarename": "rpl-root.elf", "nodes": RPL_ROOT},
+        {"firmwarename": "rpl-node.elf", "nodes": RPL_NODES},
+    ],
+    "id": 421337,
+    "name": "rpl-convergence",
+    "nb_nodes": 12,
+    "nodes": LINUX + RPL_NODES + RPL_ROOT,
+    "profileassociations": [{"profilename": "consumption", "nodes": RPL_ROOT}],
+    "scheduled_date": "1970-01-01T00:00:00Z",
+    "start_date": "2026-12-26T13:02:10Z",
+    "state": "Running",
+    "stop_date": "1970-01-01T00:00:00Z",
+    "submission_date": "2026-12-26T13:01:00Z",
+    "submitted_duration": 30,
+    "type": "physical",
+    "user": "jdoe",
+}
+DEPLOYMENT = {
+    "0": RPL_ROOT + [node for node in RPL_NODES if "m3-7." not in node] + LINUX,
+    "1": nodes_of("grenoble", "m3", 7),
+}
+WAITING = {
+    "effective_duration": 0,
+    "id": 421340,
+    "name": "ble-scan",
+    "nb_nodes": 0,
+    "nodes": [
+        {
+            "alias": "1",
+            "nbnodes": 5,
+            "properties": {
+                "archi": "m3:at86rf231",
+                "mobile": False,
+                "site": "grenoble",
+            },
+        },
+        {
+            "alias": "2",
+            "nbnodes": 1,
+            "properties": {
+                "archi": "m3:at86rf231",
+                "mobile": True,
+                "site": "grenoble",
+            },
+        },
+    ],
+    "firmwareassociations": [{"firmwarename": "scan.elf", "nodes": ["1"]}],
+    "scheduled_date": "2026-12-26T13:40:00Z",
+    "start_date": "1970-01-01T00:00:00Z",
+    "state": "Waiting",
+    "stop_date": "1970-01-01T00:00:00Z",
+    "submission_date": "2026-12-26T13:01:00Z",
+    "submitted_duration": 20,
+    "type": "alias",
+    "user": "jdoe",
+}
+
+
+def ended(state="Terminated", **values):
+    """An experiment ended the day before"""
+    return {
+        **RUNNING,
+        "state": state,
+        "effective_duration": 30,
+        "submission_date": "2026-12-25T15:34:39Z",
+        "start_date": "2026-12-25T15:34:41Z",
+        "stop_date": "2026-12-25T16:04:52Z",
+        **values,
+    }
+
+
+def test_experiment_running():
+    """The state, the time, the nodes, one line per group of the same nodes"""
+    assert lines(views.experiment_details(RUNNING, DEPLOYMENT)) == [
+        "Experiment 421337  rpl-convergence  Running",
+        "",
+        # without colors, only the time spent is drawn in the bar
+        "Time     ============                    12 of 30 min, ends at 14:32",
+        "Started  14:02 (submitted at 14:01)",
+        "Nodes    12: 11 ready, 1 failed",
+        "",
+        "Site       Archi   Nodes      Deployment   Firmware       Profile",
+        "---------------------------------------------------------------------",
+        "grenoble   m3      1          ready        rpl-root.elf   consumption",
+        "grenoble   m3      2-6+8-10   ready        rpl-node.elf",
+        "grenoble   m3      7          failed       rpl-node.elf",
+        "saclay     a8      101+103    ready",
+    ]
+
+
+def test_experiment_deployed():
+    """All the nodes are ready"""
+    deployment = {"0": RUNNING["nodes"]}
+    assert ["Nodes", "12 ready"] in rows(views.experiment_details(RUNNING, deployment))
+
+
+def test_experiment_finishing():
+    """Stopped before its end, or past it: no end announced"""
+    shown = rows(views.experiment_details({**RUNNING, "state": "Finishing"}))
+    assert shown[1] == ["Time", "============", "12 of 30 min"]
+
+
+def test_experiment_without_deployment():
+    """The deployment is not known: no column for it"""
+    shown = rows(views.experiment_details(RUNNING))
+    assert ["Nodes", "12"] in shown
+    assert ["Site", "Archi", "Nodes", "Firmware", "Profile"] in shown
+    assert ["grenoble", "m3", "2-10", "rpl-node.elf"] in shown
+
+
+def test_experiment_waiting():
+    """The nodes are not chosen yet, the start is the one expected by OAR"""
+    assert rows(views.experiment_details(WAITING)) == [
+        ["Experiment 421340", "ble-scan", "Waiting"],
+        ["Time", "20 min, expected to start at 14:40"],
+        ["Submitted", "14:01"],
+        ["Nodes", "6"],
+        ["Site", "Archi", "Nodes", "Firmware"],
+        ["grenoble", "m3:at86rf231", "5 nodes", "scan.elf"],
+        ["grenoble", "m3:at86rf231", "1 mobile node"],
+    ]
+
+
+def test_experiment_waiting_without_expected_start():
+    """OAR has no expected start yet"""
+    waiting = {**WAITING, "scheduled_date": "1970-01-01T00:00:00Z"}
+    assert ["Time", "20 min"] in rows(views.experiment_details(waiting))
+    del waiting["scheduled_date"]
+    assert ["Time", "20 min"] in rows(views.experiment_details(waiting))
+
+
+@pytest.mark.parametrize(
+    "exp, expected",
+    (
+        (ended(), "30 min, ended at 2026-12-25 17:04"),
+        (
+            ended("Stopped", effective_duration=4, stop_date="2026-12-25T15:38:50Z"),
+            "4 of 30 min, ended at 2026-12-25 16:38",
+        ),
+        (
+            ended("Stopped", effective_duration=0, start_date="1970-01-01T00:00:00Z"),
+            "30 min, never started",
+        ),
+        (ended("Stopped", effective_duration=4, stop_date=None), "4 of 30 min"),
+        (
+            # OAR keeps the date asked as the start and the end of the job
+            ended(
+                "Stopped",
+                effective_duration=0,
+                start_date="2026-12-28T09:00:00Z",
+                stop_date="2026-12-28T09:00:00Z",
+            ),
+            "30 min, never started",
+        ),
+    ),
+    ids=[
+        "terminated",
+        "stopped",
+        "never started",
+        "end not known",
+        "reservation cancelled",
+    ],
+)
+def test_experiment_ended(exp, expected):
+    """How long an ended experiment ran"""
+    assert ["Time", expected] in rows(views.experiment_details(exp))
+
+
+def test_experiment_without_firmware():
+    """Only the columns with something to show; the short experiments of the
+    Java API have null associations and no name"""
+    exp = {
+        **RUNNING,
+        "firmwareassociations": None,
+        "profileassociations": None,
+        "associations": None,
+        "siteassociations": None,
+        "name": None,
+        "nodes": LINUX,
+    }
+    shown = rows(views.experiment_details(exp))
+    assert shown[0] == ["Experiment 421337", "Running"]
+    assert shown[-2:] == [["Site", "Archi", "Nodes"], ["saclay", "a8", "101+103"]]
+
+
+def test_experiment_other_associations():
+    """The images of the Linux nodes, the scripts of the frontends"""
+    exp = {
+        **RUNNING,
+        "firmwareassociations": None,
+        "profileassociations": None,
+        "associations": {"image": [{"imagename": "yocto:walnascar", "nodes": LINUX}]},
+        "siteassociations": {
+            "script": [
+                {
+                    "scriptname": "run.sh",
+                    "sites": ["grenoble.iot-lab.info", "saclay.iot-lab.info"],
+                }
+            ],
+            "scriptconfig": [
+                {"scriptconfigname": "run.cfg", "sites": ["saclay.iot-lab.info"]}
+            ],
+        },
+        "nodes": LINUX,
+    }
+    shown = rows(views.experiment_details(exp))
+    assert ["Script", "run.sh on grenoble, saclay"] in shown
+    assert ["Scriptconfig", "run.cfg on saclay"] in shown
+    assert shown[-2:] == [
+        ["Site", "Archi", "Nodes", "Image"],
+        ["saclay", "a8", "101+103", "yocto:walnascar"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "first, root, node",
+    (("fw.elf", "fw.elf", "fw.elf (21cfd1ec)"), ("root.elf", "root.elf", "fw.elf")),
+    ids=["same name", "other name"],
+)
+def test_experiment_hashed_firmware(first, root, node):
+    """The hash of a firmware, before its name, only tells apart two firmwares
+    of the same name"""
+    hashed = "21cfd1ec3bb7c883ba1d9d9fde58cb9a_fw.elf"
+    exp = {
+        **RUNNING,
+        "firmwareassociations": [
+            {"firmwarename": first, "nodes": RPL_ROOT},
+            {"firmwarename": hashed, "nodes": RPL_NODES},
+        ],
+        "profileassociations": None,
+        "nodes": RPL_ROOT + RPL_NODES,
+    }
+    assert rows(views.experiment_details(exp))[-2:] == [
+        ["grenoble", "m3", "1", root],
+        ["grenoble", "m3", "2-10", node],
+    ]
+
+
+def test_many_nodes():
+    """The numbers of the nodes are never cut"""
+    ids = range(1, 200, 2)
+    exp = {
+        **RUNNING,
+        "firmwareassociations": None,
+        "profileassociations": None,
+        "nodes": nodes_of("grenoble", "m3", *ids),
+    }
+    shown = lines(views.experiment_details(exp))
+    first = next(
+        index for index, line in enumerate(shown) if line.startswith("grenoble")
+    )
+    cells = [line.split()[-1] for line in shown[first:]]
+    assert "".join(cells) == "+".join(str(num) for num in ids)
+    assert all(cell.endswith("+") for cell in cells[:-1])
+    assert max(len(line) for line in shown) <= 80
+
+
+@pytest.mark.parametrize("width", (30, 45, 60, 75))
+@pytest.mark.parametrize(
+    "view",
+    (
+        views.experiment_details(RUNNING, DEPLOYMENT),
+        views.experiments_list({"items": [RUNNING, ended(), WAITING]}),
+        views.nodes_list(
+            {
+                "items": [
+                    {
+                        "network_address": "arduino-zero-12.strasbourg.iot-lab.info",
+                        "archi": "arduino-zero:xbee",
+                        "state": "Suspected",
+                        "x": "20.10",
+                        "y": "26.76",
+                        "z": "-0.04",
+                    }
+                ]
+            }
+        ),
+    ),
+    ids=["experiment", "experiments", "nodes"],
+)
+def test_narrow_terminal(view, width):
+    """The texts are folded, never cut"""
+
+    def characters(columns):
+        drawn = str.maketrans("", "", " =-")
+        text = "".join(lines(view, columns)).translate(drawn)
+        return sorted(text)
+
+    assert max(len(line) for line in lines(view, width)) <= width
+    assert characters(width) == characters(200)
+
+
+def test_control_characters():
+    """A name never drives the terminal"""
+    exp = {**RUNNING, "name": "a\x1b[2Jb\nc[red]"}
+    assert lines(views.experiment_details(exp))[0] == (
+        "Experiment 421337  a [2Jb c[red]  Running"
+    )
+
+
+EXPERIMENTS_LIST = """\
+    Id   Name              State        Nodes   Start                 Duration
+------------------------------------------------------------------------------
+421288   consumption       Terminated      12   2026-12-25 16:34        30 min
+421290   consumption       Stopped         12   2026-12-25 16:34    4 / 30 min
+421337   rpl-convergence   Running         12   today 14:02        12 / 30 min
+421340   ble-scan          Waiting          6   expected 14:40          20 min
+"""
+
+
+def test_experiments():
+    """The list of the experiments, one per line"""
+    answer = {
+        "items": [
+            ended(id=421288, name="consumption"),
+            ended("Stopped", id=421290, name="consumption", effective_duration=4),
+            RUNNING,
+            {**WAITING, "nb_nodes": 6},
+        ]
+    }
+    assert lines(views.experiments_list(answer)) == EXPERIMENTS_LIST.splitlines()
+
+
+def test_experiment_never_started():
+    """No start for an experiment stopped before it"""
+    exp = ended("Stopped", effective_duration=0, start_date="1970-01-01T00:00:00Z")
+    assert rows(views.experiments_list({"items": [exp]}))[1] == [
+        "421337",
+        "rpl-convergence",
+        "Stopped",
+        "12",
+        "0 / 30 min",
+    ]
+
+
+def test_experiments_of_the_testbed():
+    """The running experiments of iotlab-status, with their user"""
+    answer = {"items": [{**RUNNING, "name": None}]}
+    assert rows(views.testbed_experiments(answer)) == [
+        ["Id", "Name", "User", "State", "Nodes", "Start", "Duration"],
+        ["421337", "jdoe", "Running", "12", "today 14:02", "12 / 30 min"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "view",
+    (views.experiments_list, views.testbed_experiments, views.active_experiments),
+)
+def test_no_experiment(view):
+    """A sentence instead of an empty table"""
+    answer = {} if view is views.active_experiments else {"items": []}
+    assert lines(view(answer)) == ["No experiment"]
+
+
+def test_active_experiments():
+    """The ids of the experiments per state"""
+    answer = {"Waiting": [421340, 421341], "Running": [421337]}
+    assert rows(views.active_experiments(answer)) == [
+        ["Running", "421337"],
+        ["Waiting", "421340 421341"],
+    ]
+
+
+def test_one_line_results():
+    """Results of the commands on an experiment"""
+    assert lines(views.experiment_submitted({"id": 123})) == [
+        "Experiment 123 submitted"
+    ]
+    assert lines(views.experiment_stopped({"id": 123, "status": "Delete request"})) == [
+        "Experiment 123: Delete request"
+    ]
+    assert lines(views.experiment_state(123, "Running")) == ["Experiment 123  Running"]
+    assert lines(views.experiment_archive(123, "Written")) == [
+        "Experiment 123 written to 123.tar.gz"
+    ]
+
+
+def test_experiment_nodes():
+    """The nodes in the order of their numbers"""
+    node = {
+        "archi": "m3:at86rf231",
+        "network_address": "m3-10.grenoble.iot-lab.info",
+        "site": "grenoble",
+        "state": "Alive",
+        "uid": "b564",
+        "x": "20.10",
+        "y": "26.76",
+        "z": "-0.04",
+    }
+    linux = {
+        "archi": "a8:at86rf231",
+        "network_address": "a8-1.saclay.iot-lab.info",
+        "state": "Suspected",
+        "x": " ",
+        "y": None,
+    }
+    second = {**node, "network_address": "m3-2.grenoble.iot-lab.info"}
+    assert rows(views.nodes_list({"items": [linux, node, second]})) == [
+        ["Node", "Archi", "State", "Position"],
+        ["m3-2.grenoble.iot-lab.info", "m3:at86rf231", "Alive", "20.10 26.76 -0.04"],
+        ["m3-10.grenoble.iot-lab.info", "m3:at86rf231", "Alive", "20.10 26.76 -0.04"],
+        ["a8-1.saclay.iot-lab.info", "a8:at86rf231", "Suspected"],
+    ]
+    assert lines(views.nodes_list({"items": []})) == ["No node"]
+
+
+def test_experiment_nodes_ids():
+    """The nodes of an experiment in the format of the -l option"""
+    answer = {
+        "items": [
+            {"saclay": {"a8": "101+103"}},
+            {"grenoble": {"m3": "1-10", "a8": "3"}},
+        ]
+    }
+    assert rows(views.experiment_nodes_ids(answer)) == [
+        ["Site", "Archi", "Nodes"],
+        ["grenoble", "a8", "3"],
+        ["grenoble", "m3", "1-10"],
+        ["saclay", "a8", "101+103"],
+    ]
+    assert lines(views.experiment_nodes_ids({"items": []})) == ["No node"]
+
+
+def test_nodes_results():
+    """The nodes per result, ready to be given to -l"""
+    assert lines(views.nodes_results(DEPLOYMENT)) == [
+        "11 done   grenoble,m3,1-6+8-10",
+        "          saclay,a8,101+103",
+        "1 failed  grenoble,m3,7",
+    ]
+    assert rows(views.deployment_results({"0": RPL_ROOT, "1": []})) == [
+        ["1 ready", "grenoble,m3,1"]
+    ]
+    assert rows(views.nodes_results({"2": ["grenoble.iot-lab.info"]})) == [
+        ["1 failed (2)", "grenoble.iot-lab.info"]
+    ]
+    assert lines(views.nodes_results({"0": []})) == ["No node"]
+
+
+def test_scripts_results():
+    """The result of a command on the scripts, their status for --status"""
+    status = {
+        "0": {"saclay.iot-lab.info": "Idle\n", "grenoble.iot-lab.info": "Running\n"},
+        "1": {"lille.iot-lab.info": ""},
+    }
+    assert rows(views.scripts_results(status)) == [
+        ["grenoble", "Running"],
+        ["saclay", "Idle"],
+        ["lille", "failed"],
+    ]
+    assert rows(views.scripts_results({"0": {"lille.iot-lab.info": ""}})) == [
+        ["lille", "done"]
+    ]
+    assert rows(views.scripts_results({"1": {"lille.iot-lab.info": "no script"}})) == [
+        ["lille", "failed: no script"]
+    ]
+    assert lines(views.scripts_results({})) == ["No site"]
+
+
+def test_checked_recipe():
+    """The recipe is valid, its files are found"""
+    answer = {
+        "file": "recipes/rpl.yml",
+        "valid": True,
+        "files": {
+            "build/node.elf": "recipes/build/node.elf",
+            "build/root.elf": "recipes/build/root.elf",
+        },
+    }
+    assert lines(views.description_checked(answer)) == [
+        "recipes/rpl.yml is valid",
+        "Files  recipes/build/node.elf",
+        "       recipes/build/root.elf",
+    ]
+    path = "/home/jdoe/" + "a-long-directory/" * 5 + "node.elf"
+    shown = lines(views.description_checked({**answer, "files": {"node.elf": path}}))
+    assert "".join(line[7:] for line in shown[1:]) == path
+    assert lines(views.description_checked({**answer, "files": {}})) == [
+        "recipes/rpl.yml is valid"
+    ]

@@ -37,11 +37,10 @@ import iotlabcli.parser.auth as auth_parser
 from iotlabcli import auth, rest
 from iotlabcli.tests.auth_test import (
     RcFileTestCase,
-    TtyStringIO,
     make_token,
     remove_file,
 )
-from iotlabcli.tests.my_mock import RequestRet
+from iotlabcli.tests.my_mock import RequestRet, TtyStringIO
 
 # pylint: disable=missing-docstring,too-many-public-methods
 

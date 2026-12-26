@@ -34,13 +34,32 @@ from datetime import datetime
 from typing import Any
 
 from iotlabcli import auth, experiment, helpers, recipe, rest
-from iotlabcli.parser import common, help_msgs
+from iotlabcli.parser import common, help_msgs, views, watch
 
 EXPERIMENT_PARSER = """
 
 iotlab-experiment command-line manages experiments on testbed.
 
 """
+
+# What a person sees of the results of the commands, and of the options of get
+VIEWS: dict[str, common.View] = {
+    "submit": views.experiment_submitted,
+    "load": views.experiment_submitted,
+    "reload": views.experiment_submitted,
+    "stop": views.experiment_stopped,
+    "script": views.scripts_results,
+    "check": views.description_checked,
+}
+GET_VIEWS: dict[str, common.View] = {
+    "experiment_list": views.experiments_list,
+    "experiments": views.active_experiments,
+    "deployment": views.deployment_results,
+    "nodes": views.nodes_list,
+    "resources": views.nodes_list,
+    "nodes_ids": views.experiment_nodes_ids,
+    "resources_ids": views.experiment_nodes_ids,
+}
 
 
 def parse_options() -> ArgumentParser:
@@ -268,6 +287,8 @@ def parse_options() -> ArgumentParser:
 
     # ####### WAIT PARSER ###############
     parser_add_wait_subparser(subparsers, expid_required=False)
+
+    common.add_json_to_commands(subparsers.choices.values())
 
     return parser
 
@@ -925,6 +946,8 @@ def submit_experiment_parser(opts: argparse.Namespace) -> Any:
         opts.site_association,
     )
 
+    if opts.print_json or opts.print_yaml:
+        opts.view = None  # a description to save
     if opts.print_yaml:
         # the recipe keeps the paths given to submit, not the submitted names
         paths = {assocs[key]: os.path.normpath(path) for assocs, key, path in typed}
@@ -992,6 +1015,12 @@ def get_experiment_parser(opts: argparse.Namespace) -> Any:
 
     user, passwd = auth.get_user_credentials(opts.username, opts.password)
     api = rest.Api(user, passwd)
+    opts.view = GET_VIEWS.get(opts.get_cmd)
+    return _get_experiment(api, opts)
+
+
+def _get_experiment(api: Any, opts: argparse.Namespace) -> Any:
+    """Get what get_cmd asks"""
     # pylint:disable=no-else-return
     if opts.get_cmd == "experiment_list":
         return experiment.get_experiments_list(api, opts.state, opts.limit, opts.offset)
@@ -1000,18 +1029,30 @@ def get_experiment_parser(opts: argparse.Namespace) -> Any:
     elif opts.get_cmd == "experiments":
         return experiment.get_active_experiments(api, running_only=not opts.active)
     else:
-        exp_id = helpers.get_current_experiment(api, opts.experiment_id)
+        return _get_one_experiment(api, opts)
 
-        return experiment.get_experiment(api, exp_id, _deprecate_cmd(opts.get_cmd))
+
+def _get_one_experiment(api: Any, opts: argparse.Namespace) -> Any:
+    """What get_cmd asks of the given experiment, or of the running one"""
+    exp_id = helpers.get_current_experiment(api, opts.experiment_id)
+    result = experiment.get_experiment(api, exp_id, _deprecate_cmd(opts.get_cmd))
+
+    if opts.get_cmd == "data":
+        opts.view = functools.partial(views.experiment_archive, exp_id)
+    if opts.get_cmd == "" and common.on_terminal(opts):
+        opts.view = functools.partial(
+            views.experiment_details, deployment=watch.deployment(api, result)
+        )
+    return result
 
 
 def _deprecate_cmd(cmd: str) -> str:
     if cmd == "resources":
         new_cmd = "nodes"
-        helpers.deprecate_warn_cmd(cmd, new_cmd, 8)
+        helpers.deprecate_warn_cmd(cmd, new_cmd, 10)
         return new_cmd
     if cmd == "resources_ids":
-        helpers.deprecate_warn_cmd("resources-id", "nodes-ids", 8)
+        helpers.deprecate_warn_cmd("resources-id", "nodes-ids", 10)
         return "nodes_ids"
     return cmd
 
@@ -1025,9 +1066,9 @@ def _get_experiment_attr(api: Any, opts: argparse.Namespace) -> dict[str, Any]:
     exp_id = helpers.get_current_experiment(api, opts.experiment_id, running_only=False)
     ret = experiment.get_experiment(api, exp_id, "")
     if opts.get_cmd == "state":
-        helpers.deprecate_warn_cmd("exp-state", "print", 8)
+        helpers.deprecate_warn_cmd("exp-state", "print", 9)
         return {opts.get_cmd: ret[opts.get_cmd]}
-    helpers.deprecate_warn_cmd("start-time", "print", 8)
+    helpers.deprecate_warn_cmd("start-time", "print", 9)
     # start_date option
     utc_date = datetime.strptime(ret[opts.get_cmd], "%Y-%m-%dT%H:%M:%SZ")
     timestamp = (utc_date - datetime(1970, 1, 1)).total_seconds()
@@ -1078,6 +1119,7 @@ def wait_experiment_parser(opts: argparse.Namespace) -> Any:
     exp_id = helpers.get_current_experiment(api, opts.experiment_id, running_only=False)
 
     sys.stderr.write(f"Waiting that experiment {exp_id} gets in state {opts.state}\n")
+    opts.view = functools.partial(views.experiment_state, exp_id)
 
     return experiment.wait_experiment(
         api, exp_id, opts.state, opts.step, opts.timeout, opts.cancel_on_timeout
@@ -1100,6 +1142,7 @@ def experiment_parse_and_run(opts: argparse.Namespace) -> Any:
         "wait": wait_experiment_parser,
     }[opts.command]
 
+    opts.view = VIEWS.get(opts.command)
     return command(opts)
 
 
