@@ -554,3 +554,74 @@ def test_checked_recipe():
     assert lines(views.description_checked({**answer, "files": {}})) == [
         "recipes/rpl.yml is valid"
     ]
+
+
+def test_sites():
+    """The nodes per site and archi, the mobile ones when there are"""
+    grenoble = {
+        "site": "grenoble",
+        "archis": [
+            {"archi": "m3:at86rf231", "total": 380, "mobile": 2},
+            {"archi": "a8:at86rf231", "total": 210, "mobile": 0},
+        ],
+    }
+    lille = {
+        "site": "lille",
+        "archis": [{"archi": "m3:at86rf231", "total": 9, "mobile": 0}],
+    }
+    assert rows(views.sites_list({"items": [lille, grenoble]})) == [
+        ["Site", "Archi", "Count", "Mobile"],
+        ["grenoble", "a8:at86rf231", "210", "0"],
+        ["grenoble", "m3:at86rf231", "380", "2"],
+        ["lille", "m3:at86rf231", "9", "0"],
+    ]
+    assert rows(views.sites_list({"items": [lille]})) == [
+        ["Site", "Archi", "Count"],
+        ["lille", "m3:at86rf231", "9"],
+    ]
+
+
+def test_testbed_nodes_ids():
+    """The nodes per site, archi and state, in the format of the -l option"""
+    answer = {
+        "items": [
+            {
+                "site": "grenoble",
+                "archis": [
+                    {
+                        "archi": "m3:at86rf231",
+                        "states": [
+                            {"state": "Suspected", "ids": "4+9"},
+                            {"state": "Alive", "ids": "1-3+5-8"},
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    assert rows(views.testbed_nodes_ids(answer)) == [
+        ["Site", "Archi", "State", "Count", "Nodes"],
+        ["grenoble", "m3:at86rf231", "Alive", "7", "1-3+5-8"],
+        ["grenoble", "m3:at86rf231", "Suspected", "2", "4+9"],
+    ]
+    assert lines(views.testbed_nodes_ids({"items": []})) == ["No node"]
+
+
+def test_site_images():
+    """The images as they are given to image="""
+    answer = {
+        "rpi3": {
+            "default": "walnascar",
+            "default_image": "yocto:walnascar",
+            "distros": ["dunfell", "walnascar"],
+        },
+        "jetson-orin": {"default": None, "default_image": "oci", "distros": []},
+        "a8": {"default": "walnascar", "distros": ["walnascar"]},
+    }
+    assert rows(views.site_images(answer)) == [
+        ["Archi", "Default", "Yocto images"],
+        ["a8", "yocto:walnascar", "yocto:walnascar"],
+        ["jetson-orin", "oci"],
+        ["rpi3", "yocto:walnascar", "yocto:dunfell yocto:walnascar"],
+    ]
+    assert lines(views.site_images({})) == ["No image"]

@@ -617,3 +617,69 @@ def experiment_nodes_ids(answer: dict[str, Any]) -> RenderableType:
         ["Site", "Archi", "Nodes"],
         ((_text(site), _text(archi), _Nodes(ids)) for site, archi, ids in rows),
     )
+
+
+def testbed_nodes_ids(answer: dict[str, Any]) -> RenderableType:
+    """Nodes of the testbed by site, archi and state, their numbers as in -l"""
+    rows = sorted(
+        (item["site"], archi["archi"], state["state"], state["ids"])
+        for item in answer["items"]
+        for archi in item["archis"]
+        for state in archi["states"]
+    )
+    if not rows:
+        return "No node"
+    return _table(
+        ["Site", "Archi", "State", "Count", "Nodes"],
+        (
+            [
+                _text(site),
+                _text(archi),
+                _state(state),
+                str(len(common.expand_short_nodes_list(ids))),
+                _Nodes(ids),
+            ]
+            for site, archi, state, ids in rows
+        ),
+    )
+
+
+# # # # #
+# Sites #
+# # # # #
+
+
+def sites_list(answer: dict[str, Any]) -> RenderableType:
+    """Number of nodes per site and archi, and of the mobile ones"""
+    rows = sorted(
+        (item["site"], archi["archi"], archi["total"], archi["mobile"])
+        for item in answer["items"]
+        for archi in item["archis"]
+    )
+    columns = ["Site", "Archi", "Count"]
+    if any(mobile for *_, mobile in rows):
+        columns.append("Mobile")
+    # without the mobile nodes when there are none
+    return _table(columns, (map(_text, row[: len(columns)]) for row in rows))
+
+
+def site_images(answer: dict[str, dict[str, Any]]) -> RenderableType:
+    """Images of a site per archi, as they are given to image="""
+    if not answer:
+        return "No image"
+    return _table(
+        ["Archi", "Default", "Yocto images"],
+        (
+            [
+                _text(archi),
+                _text(images.get("default_image") or _yocto([images["default"]])),
+                _text(_yocto(images["distros"])),
+            ]
+            for archi, images in sorted(answer.items())
+        ),
+    )
+
+
+def _yocto(distros: Iterable[str | None]) -> str:
+    """Yocto images of these distros"""
+    return " ".join(f"yocto:{distro}" for distro in distros if distro)

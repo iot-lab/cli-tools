@@ -28,7 +28,7 @@ from typing import Any
 
 import iotlabcli.node
 from iotlabcli import auth, helpers, rest
-from iotlabcli.parser import common, help_msgs
+from iotlabcli.parser import common, help_msgs, views
 
 NODE_PARSER = """
 
@@ -187,6 +187,7 @@ def node_parse_and_run(opts: argparse.Namespace) -> Any:
 
     nodes = common.list_nodes(api, exp_id, opts.nodes_list, opts.exclude_nodes_list)
 
+    opts.view = views.nodes_results
     return iotlabcli.node.node_command(api, command, exp_id, nodes, cmd_opt)
 
 

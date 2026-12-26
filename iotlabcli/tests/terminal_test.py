@@ -30,6 +30,8 @@ import pytest
 
 from iotlabcli import experiment
 from iotlabcli.parser import experiment as experiment_parser
+from iotlabcli.parser import node as node_parser
+from iotlabcli.parser import status as status_parser
 from iotlabcli.tests.my_mock import TtyStringIO
 from iotlabcli.tests.views_test import DEPLOYMENT, RUNNING
 
@@ -213,3 +215,80 @@ def test_deprecated_get(_, api):
     api.answers["get experiments/7/nodes_ids"] = {"items": [{"grenoble": {"m3": "1"}}]}
     assert "grenoble   m3      1" in experiment_output("get -ri -i 7")
     assert experiment_output("get -s -i 421337") == '{\n    "state": "Running"\n}\n'
+
+
+NODE = {
+    "network_address": "m3-1.grenoble.iot-lab.info",
+    "archi": "m3:at86rf231",
+    "state": "Alive",
+}
+
+
+@pytest.mark.parametrize(
+    "command, request_, answer, expected",
+    (
+        (
+            "--sites",
+            "get sites/details",
+            {
+                "items": [
+                    {
+                        "site": "grenoble",
+                        "archis": [{"archi": "m3", "total": 380, "mobile": 0}],
+                    }
+                ]
+            },
+            "grenoble   m3        380",
+        ),
+        (
+            "--nodes --site grenoble",
+            "get nodes?site=grenoble",
+            {"items": [NODE]},
+            "m3-1.grenoble.iot-lab.info   m3:at86rf231   Alive",
+        ),
+        (
+            "--nodes-ids",
+            "get nodes/ids",
+            {
+                "items": [
+                    {
+                        "site": "grenoble",
+                        "archis": [
+                            {"archi": "m3", "states": [{"state": "Alive", "ids": "1"}]}
+                        ],
+                    }
+                ]
+            },
+            "grenoble   m3      Alive       1   1",
+        ),
+        (
+            "--experiments-running",
+            "get experiments/running",
+            {"items": [RUNNING]},
+            "421337   rpl-convergence   jdoe   Running",
+        ),
+        (
+            "--images --site saclay",
+            "get sites/saclay/yocto",
+            {"a8": {"default": "walnascar", "distros": ["walnascar"]}},
+            "a8      yocto:walnascar   yocto:walnascar",
+        ),
+    ),
+    ids=["sites", "nodes", "nodes ids", "experiments", "images"],
+)
+def test_status(api, command, request_, answer, expected):
+    """The view of iotlab-status on a terminal, its JSON in a pipe"""
+    api.answers[request_] = answer
+    assert expected in output(status_parser.main, command)
+    assert json.loads(output(status_parser.main, command, StringIO())) == answer
+    assert json.loads(output(status_parser.main, f"{command} --json")) == answer
+
+
+def test_node(api):
+    """The nodes per result of a command"""
+    api.answers["post experiments/7/nodes/reset"] = DEPLOYMENT
+    command = "-i 7 --reset"
+    shown = output(node_parser.main, command)
+    assert "11 done   grenoble,m3,1-6+8-10" in shown
+    assert "1 failed  grenoble,m3,7" in shown
+    assert json.loads(output(node_parser.main, command, StringIO())) == DEPLOYMENT

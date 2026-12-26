@@ -28,7 +28,7 @@ from typing import Any
 
 import iotlabcli.status
 from iotlabcli import auth, rest
-from iotlabcli.parser import common, help_msgs
+from iotlabcli.parser import common, help_msgs, views
 
 STATUS_PARSER = """
 
@@ -52,6 +52,16 @@ Examples:
         $ iotlab-status --running
 
 """
+
+
+# What a person sees of the results
+VIEWS: dict[str, common.View] = {
+    "sites": views.sites_list,
+    "nodes": views.nodes_list,
+    "nodes-ids": views.testbed_nodes_ids,
+    "experiments": views.testbed_experiments,
+    "images": views.site_images,
+}
 
 
 def parse_options() -> ArgumentParser:
@@ -148,6 +158,7 @@ def status_parse_and_run(opts: argparse.Namespace) -> Any:
         raise ValueError("--images needs --site")
     if opts.command == "images" and set(selection) != {"site"}:
         raise ValueError("--images accepts --site only")
+    opts.view = VIEWS[opts.command]
     return iotlabcli.status.status_command(api, opts.command, **selection)
 
 
