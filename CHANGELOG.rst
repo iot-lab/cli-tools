@@ -10,6 +10,8 @@ Changelog
   pipe, a file or ``$(...)``, and with --jmespath or --format. ``--json``
   prints it on a terminal too: for a script that gives a terminal to the
   commands (``ssh -t``)
+- in a notebook (JupyterLab), the ``!`` cells show the tables and Python code
+  gets the JSON: ``answer = !iotlab-experiment get -p``
 - iotlab-experiment get -p: the result of the deployment of the nodes, on a
   terminal
 - iotlab-experiment get -p --watch: displays an experiment until its end, in a

@@ -106,6 +106,9 @@ In a pipe, a file or ``$(...)``, the commands print the JSON answer of the
 API, for the scripts. ``--json`` prints it on a terminal too, ``--jmespath``
 and ``--format`` query and format it: see FORMAT_OUTPUT_EXAMPLES.md.
 
+In a notebook (JupyterLab), a ``!`` cell shows the tables, and Python code gets
+the JSON: ``answer = !iotlab-experiment get -p``.
+
 Description
 -----------
 
