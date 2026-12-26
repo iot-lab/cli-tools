@@ -83,6 +83,8 @@ def parse_options() -> ArgumentParser:
         help="filter list by circuit type",
     )
 
+    common.add_json_to_commands(subparsers.choices.values())
+
     return parser
 
 

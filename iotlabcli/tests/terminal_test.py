@@ -28,12 +28,14 @@ from urllib.error import HTTPError
 
 import pytest
 
-from iotlabcli import experiment
+from iotlabcli import auth, experiment
+from iotlabcli.parser import auth as auth_parser
 from iotlabcli.parser import experiment as experiment_parser
 from iotlabcli.parser import node as node_parser
+from iotlabcli.parser import profile as profile_parser
 from iotlabcli.parser import status as status_parser
 from iotlabcli.tests.my_mock import TtyStringIO
-from iotlabcli.tests.views_test import DEPLOYMENT, RUNNING
+from iotlabcli.tests.views_test import DEPLOYMENT, RSSI, RUNNING
 
 
 def output(main, command, stdout=None):
@@ -292,3 +294,83 @@ def test_node(api):
     assert "11 done   grenoble,m3,1-6+8-10" in shown
     assert "1 failed  grenoble,m3,7" in shown
     assert json.loads(output(node_parser.main, command, StringIO())) == DEPLOYMENT
+
+
+@pytest.mark.parametrize(
+    "command, request_, answer, expected",
+    (
+        ("get -l", "get monitoring", [RSSI], "rssi   m3      rssi on 11, 12"),
+        ("get -n rssi", "get monitoring/rssi", RSSI, "rssi   m3      rssi on 11, 12"),
+        (
+            "addm3 -n rssi -rssi -channels 11 -rperiod 1",
+            "post monitoring",
+            RSSI,
+            "Profile rssi saved",
+        ),
+        (
+            "destinations list",
+            "get user/streaming/destinations",
+            [{"name": "lab", "url": "https://a", "auth": "none", "secret_set": False}],
+            "lab    https://a   none   no",
+        ),
+    ),
+    ids=["list", "get", "add", "destinations"],
+)
+def test_profile(api, command, request_, answer, expected):
+    """The view of iotlab-profile on a terminal, its JSON in a pipe"""
+    api.answers[request_] = answer
+    assert expected in output(profile_parser.main, command)
+    assert json.loads(output(profile_parser.main, command, StringIO())) == answer
+    assert json.loads(output(profile_parser.main, f"--json {command}")) == answer
+
+
+def test_json_of_the_destinations(api):
+    """--json before and after each sub-command"""
+    destinations = [{"name": "lab", "url": "https://a", "auth": "none"}]
+    api.answers["get user/streaming/destinations"] = destinations
+    for command in (
+        "--json destinations list",
+        "destinations --json list",
+        "destinations list --json",
+    ):
+        shown = output(profile_parser.main, command)
+        assert json.loads(shown) == destinations, command
+
+
+def test_profile_json(api):
+    """addm3 --json prints the profile without adding it, on a terminal too"""
+    command = "addm3 -n rssi -rssi -channels 11 -rperiod 1 --json"
+    assert json.loads(output(profile_parser.main, command))["profilename"] == "rssi"
+    assert not api.requests
+
+
+def test_auth(api, monkeypatch, tmp_path):
+    """Sentences on a terminal, the JSON strings of today in a pipe"""
+    monkeypatch.setattr(auth, "RC_FILE", str(tmp_path / "iotlabrc"))
+    api.answers = {
+        "get user/tokens": [
+            {
+                "jti": "jti1",
+                "name": "laptop",
+                "kind": "personal",
+                "scopes": ["read"],
+                "created": "2026-12-05T11:00:00+00:00",
+                "expires": None,
+                "last_used": None,
+            }
+        ],
+        "delete user/tokens/jti1": None,
+        "post auth/token": http_error(404),
+        "get user": {"login": "jdoe"},
+    }
+    login = "-u jdoe -p password"
+    for command, expected, piped in (
+        (login, f"Credentials written to {tmp_path / 'iotlabrc'}", "Written"),
+        (f"{login} --revoke jti1", "Revoked", "Revoked"),
+        ("--logout", "Logged out", "Logged out"),
+        ("--logout", "No credentials stored", "No credentials stored"),
+    ):
+        assert output(auth_parser.main, command) == f"{expected}\n"
+        if command != "--logout":
+            assert output(auth_parser.main, command, StringIO()) == f'"{piped}"\n'
+    assert "Expires    never" in output(auth_parser.main, f"{login} --list-tokens")

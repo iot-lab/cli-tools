@@ -35,7 +35,7 @@ from typing import Any
 from urllib.error import HTTPError
 
 from iotlabcli import auth
-from iotlabcli.parser import common, help_msgs
+from iotlabcli.parser import common, help_msgs, views
 
 AUTH_PARSER = """
 
@@ -399,10 +399,16 @@ def _password_api() -> auth.Api | None:
     return auth.Api(login, getpass.getpass())
 
 
+def _message(result: str) -> str:
+    """What a person sees of the result of a command"""
+    return f"Credentials written to {auth.RC_FILE}" if result == "Written" else result
+
+
 def auth_parse_and_run(opts: argparse.Namespace) -> Any:  # noqa: C901
     """Parse namespace 'opts' object and execute requested command
     :returns: result object
     """
+    opts.view = views.tokens_list if opts.list_tokens else _message
     if opts.logout:
         return _logout()
     if opts.token_value is not None:

@@ -625,3 +625,171 @@ def test_site_images():
         ["rpi3", "yocto:walnascar", "yocto:dunfell yocto:walnascar"],
     ]
     assert lines(views.site_images({})) == ["No image"]
+
+
+RSSI = {
+    "nodearch": "m3",
+    "power": "dc",
+    "profilename": "rssi",
+    "radio": {
+        "channels": [11, 12],
+        "mode": "rssi",
+        "num_per_channel": 10,
+        "period": 100,
+    },
+}
+SNIFFER = {
+    "nodearch": "m3",
+    "power": "dc",
+    "profilename": "sniffer",
+    "radio": {"channels": [26], "mode": "sniffer", "num_per_channel": None},
+    "consumption": None,
+}
+CONSUMPTION = {
+    "consumption": {
+        "average": 4,
+        "current": True,
+        "period": 8244,
+        "power": True,
+        "voltage": False,
+    },
+    "events": {"gpios": ["gpio1", "gpio2"]},
+    "nodearch": "custom",
+    "outputs": ["jsonl", "streaming"],
+    "power": "dc",
+    "profilename": "live",
+    "streaming": {"period": 100},
+}
+
+
+PROFILES_LIST = """\
+Name      Archi    Consumption      Radio                    GPIO events
+-------------------------------------------------------------------------
+rssi      m3                        rssi on 11, 12
+                                    100 ms, 10 per channel
+sniffer   m3                        sniffer on 26
+live      custom   current, power                            gpio1, gpio2
+                   8244 us, avg 4
+"""
+
+
+def test_profiles():
+    """The profiles, the columns with something to show"""
+    live = {**CONSUMPTION, "outputs": None}
+    assert lines(views.profiles_list([RSSI, SNIFFER, live])) == (
+        PROFILES_LIST.splitlines()
+    )
+    assert lines(views.profiles_list([])) == ["No profile"]
+
+
+def test_profile_outputs():
+    """The files of the measures, then their streaming"""
+    outputs = {**CONSUMPTION, "outputs": ["oml", "streaming", "jsonl"]}
+    assert rows(views.profile(outputs)) == [
+        ["Name", "Archi", "Consumption", "Outputs", "GPIO events"],
+        ["live", "custom", "current, power", "oml, jsonl", "gpio1, gpio2"],
+        ["8244 us, avg 4", "streaming every 100 ms"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "streaming, expected",
+    (
+        ({}, "streaming"),
+        ({"period": 100}, "streaming every 100 ms"),
+        (
+            {"period": 0, "streams": ["radio"], "destinations": ["iotlab", "lab"]},
+            "streaming of radio to iotlab, lab",
+        ),
+    ),
+    ids=["default", "period", "streams and destinations"],
+)
+def test_profile_streaming(streaming, expected):
+    """What is streamed, and where, when it is not the default"""
+    outputs = {**RSSI, "outputs": ["streaming"], "streaming": streaming}
+    shown = rows(views.profile(outputs), 120)
+    assert shown[1] == ["rssi", "m3", "rssi on 11, 12", expected]
+
+
+def test_profile_power():
+    """The power supply, when a profile does not have the default one"""
+    battery = {**SNIFFER, "power": "battery"}
+    assert rows(views.profiles_list([RSSI, battery]))[0] == [
+        "Name",
+        "Archi",
+        "Power",
+        "Radio",
+    ]
+
+
+def test_profile_of_one_channel():
+    """No number of measures per channel for one channel"""
+    radio = {"channels": [11], "mode": "rssi", "num_per_channel": 0, "period": 1}
+    shown = rows(views.profile({**RSSI, "radio": radio}))
+    assert shown[1:] == [["rssi", "m3", "rssi on 11"], ["1 ms"]]
+
+
+def test_profile_without_measure():
+    """A consumption without any measure is not shown"""
+    measures = {"current": False, "power": False, "voltage": False}
+    nothing = {"consumption": {**CONSUMPTION["consumption"], **measures}}
+    shown = rows(views.profile({**SNIFFER, **nothing}))
+    assert shown == [["Name", "Archi", "Radio"], ["sniffer", "m3", "sniffer on 26"]]
+
+
+def test_profile_without_average():
+    """A consumption with its period only"""
+    consumption = {"current": True, "period": 100}
+    shown = rows(views.profile({**SNIFFER, "radio": None, "consumption": consumption}))
+    assert shown[1:] == [["sniffer", "m3", "current"], ["100 us"]]
+
+
+def test_profile_saved():
+    """Profile added or loaded"""
+    assert lines(views.profile_saved(RSSI)) == ["Profile rssi saved"]
+
+
+def test_destinations():
+    """The destinations of the streamed measures, never their secret"""
+    answer = [
+        {
+            "name": "lab",
+            "url": "https://influx.example.org/api/v2/write?org=lab&bucket=iot",
+            "auth": "token",
+            "secret_set": True,
+        }
+    ]
+    assert rows(views.destinations_list(answer), 100) == [
+        ["Name", "URL", "Auth", "Secret"],
+        ["lab", answer[0]["url"], "token", "yes"],
+    ]
+    assert lines(views.destinations_list([])) == ["No destination"]
+
+
+def test_tokens():
+    """The personal tokens, with the id that revokes them"""
+    laptop = {
+        "jti": "4f0c9c0e-1c58-4b1f-9b3c-0a1b2c3d4e5f",
+        "name": "laptop",
+        "scopes": ["read", "experiments"],
+        "created": "2026-12-05T11:00:00.123456+00:00",
+        "expires": "2027-12-05T11:00:00+00:00",
+        "last_used": "2026-12-26T13:05:00+00:00",
+    }
+    never = {**laptop, "name": "ci", "expires": None, "last_used": None}
+    assert lines(views.tokens_list([laptop, never])) == [
+        "laptop",
+        "Id         4f0c9c0e-1c58-4b1f-9b3c-0a1b2c3d4e5f",
+        "Scopes     read, experiments",
+        "Created    2026-12-05 12:00",
+        "Expires    2027-12-05 12:00",
+        "Last used  14:05",
+        "",
+        "ci",
+        "Id         4f0c9c0e-1c58-4b1f-9b3c-0a1b2c3d4e5f",
+        "Scopes     read, experiments",
+        "Created    2026-12-05 12:00",
+        "Expires    never",
+        "Last used  never",
+    ]
+    assert lines(views.tokens_list([])) == ["No token"]

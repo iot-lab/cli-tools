@@ -28,7 +28,7 @@ TypeError...): common.output_result then prints the JSON.
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -683,3 +683,149 @@ def site_images(answer: dict[str, dict[str, Any]]) -> RenderableType:
 def _yocto(distros: Iterable[str | None]) -> str:
     """Yocto images of these distros"""
     return " ".join(f"yocto:{distro}" for distro in distros if distro)
+
+
+# # # # # # #
+# Profiles  #
+# # # # # # #
+
+
+def _settings(values: dict[str, Any], names: dict[str, str]) -> list[str]:
+    """Settings of a measure, without the ones it does not have
+    :param names: how each one is written"""
+    return [
+        text.format(_names(values[name]))
+        for name, text in names.items()
+        if values.get(name)
+    ]
+
+
+def _names(value: Any) -> str:
+    """A value, or the ones of a list"""
+    values = value if isinstance(value, list) else [value]
+    return ", ".join(str(item) for item in values)
+
+
+def _consumption(item: dict[str, Any]) -> Text:
+    """The consumption measures and their settings, on two lines"""
+    consumption = item.get("consumption") or {}
+    measures = ("current", "power", "voltage")
+    measured = [name for name in measures if consumption.get(name)]
+    if not measured:
+        return Text()
+    settings = _settings(consumption, {"period": "{} us", "average": "avg {}"})
+    return _lines([_names(measured), _names(settings)])
+
+
+def _radio(item: dict[str, Any]) -> Text:
+    """The radio measures, and the settings of the RSSI ones on a second line"""
+    radio = item.get("radio")
+    if not radio:
+        return Text()
+    names = {"period": "{} ms", "num_per_channel": "{} per channel"}
+    measure = f"{radio['mode']} on {_names(radio['channels'])}"
+    return _lines(filter(None, [measure, _names(_settings(radio, names))]))
+
+
+def _outputs(item: dict[str, Any]) -> Text:
+    """The formats of the files, and the streaming on another line"""
+    outputs = item.get("outputs") or []
+    files = _names([output for output in outputs if output != "streaming"])
+    streaming = _streaming(item) if "streaming" in outputs else ""
+    return _lines(filter(None, [files, streaming]))
+
+
+def _streaming(item: dict[str, Any]) -> str:
+    """streaming of radio every 100 ms to lab, without the default values"""
+    names = {"streams": "of {}", "period": "every {} ms", "destinations": "to {}"}
+    return " ".join(["streaming", *_settings(item.get("streaming") or {}, names)])
+
+
+def _gpios(item: dict[str, Any]) -> Text:
+    """GPIO lines whose events are measured"""
+    return _text(_names((item.get("events") or {}).get("gpios", [])))
+
+
+PROFILE_COLUMNS: dict[str, Callable[[dict[str, Any]], Text]] = {
+    "Name": lambda item: _text(item["profilename"]),
+    "Archi": lambda item: _text(item["nodearch"]),
+    "Power": lambda item: _text(item["power"]),
+    "Consumption": _consumption,
+    "Radio": _radio,
+    "Outputs": _outputs,
+    "GPIO events": _gpios,
+}
+
+
+def profiles_list(profiles: list[dict[str, Any]]) -> RenderableType:
+    """Monitoring profiles, the columns with something to show"""
+    if not profiles:
+        return "No profile"
+    columns = {
+        title: [cell(item) for item in profiles]
+        for title, cell in PROFILE_COLUMNS.items()
+        if title != "Power" or any(item["power"] != "dc" for item in profiles)
+    }
+    used = {title: cells for title, cells in columns.items() if any(cells)}
+    return _table(list(used), zip(*used.values()))
+
+
+def profile(answer: dict[str, Any]) -> RenderableType:
+    """One monitoring profile"""
+    return profiles_list([answer])
+
+
+def profile_saved(answer: dict[str, Any]) -> Text:
+    """Profile added or loaded"""
+    return _text(f"Profile {answer['profilename']} saved")
+
+
+def destinations_list(destinations: list[dict[str, Any]]) -> RenderableType:
+    """Destinations of the streamed measures"""
+    if not destinations:
+        return "No destination"
+    return _table(
+        ["Name", "URL", "Auth", "Secret"],
+        (
+            [
+                _text(item["name"]),
+                _text(item["url"]),
+                _text(item["auth"]),
+                "yes" if item["secret_set"] else "no",
+            ]
+            for item in destinations
+        ),
+    )
+
+
+# # # # # #
+# Tokens  #
+# # # # # #
+
+
+def tokens_list(tokens: list[dict[str, Any]]) -> RenderableType:
+    """Personal tokens of the user"""
+    if not tokens:
+        return "No token"
+    views = [
+        Group(_text(token["name"], "bold"), _grid(_token_facts(token), "dim"))
+        for token in tokens
+    ]
+    # an empty line between two tokens
+    return Group(*[line for view in views for line in ("", view)][1:])
+
+
+def _token_facts(token: dict[str, Any]) -> list[tuple[str, RenderableType]]:
+    """The id is the one iotlab-auth --revoke takes"""
+    return [
+        ("Id", _text(token["jti"])),
+        ("Scopes", _text(", ".join(token["scopes"]))),
+        ("Created", _token_date(token["created"])),
+        ("Expires", _token_date(token["expires"])),
+        ("Last used", _token_date(token["last_used"])),
+    ]
+
+
+def _token_date(value: str | None) -> str:
+    """Local time of a date of a token, which may never come"""
+    return _moment(datetime.fromisoformat(value).astimezone()) if value else "never"
