@@ -184,6 +184,10 @@ Examples:
     * Get an experiment submission
         $ iotlab-experiment get -p
         Note : with one experiment in the state Running
+    * Display an experiment on the terminal until its end
+        $ iotlab-experiment get -p --watch
+    * Get the JSON answer of the API, as in a pipe or a file
+        $ iotlab-experiment get -p --json
     * Get an experiment archive with id 1637
         $ iotlab-experiment get -i 1637 -a
     * Get experiment nodes list with id 1637

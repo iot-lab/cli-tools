@@ -1,6 +1,24 @@
 Changelog
 =========
 
+3.6.0
+-----
+
+- on a terminal, iotlab-experiment, iotlab-status, iotlab-node,
+  iotlab-profile and iotlab-auth show tables and sentences instead of the
+  JSON of the API. Nothing changes for the scripts: the JSON is printed in a
+  pipe, a file or ``$(...)``, and with --jmespath or --format. ``--json``
+  prints it on a terminal too: for a script that gives a terminal to the
+  commands (``ssh -t``)
+- iotlab-experiment get -p: the nodes ready and the failed ones, on a
+  terminal
+- iotlab-experiment get -p --watch: displays an experiment until its end
+- iotlab-experiment wait ends when the experiment is stopped, or fails to
+  start: it waited until its timeout
+- Api.timeout: seconds before a request without answer is an error, never by
+  default
+- rich is a new dependency
+
 3.5.0
 -----
 

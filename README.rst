@@ -70,6 +70,34 @@ also self-documented. Use e.g:
     iotlab-node --help
     iotlab-profile add --help
 
+Output
+------
+
+On a terminal, the commands show their results in tables. The nodes are
+written as in the ``-l`` option:
+
+::
+
+    $ iotlab-experiment get -p
+    Experiment 421337  rpl-convergence  Running
+
+    Time     ============                    12 of 30 min, ends at 14:32
+    Started  14:02 (submitted at 14:01)
+    Nodes    12: 11 ready, 1 failed
+
+    Site       Archi   Nodes      Deployment   Firmware       Profile
+    ---------------------------------------------------------------------
+    grenoble   m3      1          ready        rpl-root.elf   consumption
+    grenoble   m3      2-6+8-10   ready        rpl-node.elf
+    grenoble   m3      7          failed       rpl-node.elf
+    saclay     a8      101+103    ready
+
+``iotlab-experiment get -p --watch`` displays the experiment until its end.
+
+In a pipe, a file or ``$(...)``, the commands print the JSON answer of the
+API, for the scripts. ``--json`` prints it on a terminal too, ``--jmespath``
+and ``--format`` query and format it: see FORMAT_OUTPUT_EXAMPLES.md.
+
 Description
 -----------
 

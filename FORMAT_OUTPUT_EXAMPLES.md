@@ -4,6 +4,10 @@ JMESPATH and FORMAT Examples
 
 Examples on how to query values and format cli-tools output.
 
+The queries read the JSON answer of the API. The commands print it in a pipe,
+a file or `$(...)`, and with `--json` on a terminal, where they show tables
+otherwise.
+
 
 Examples from iot-lab bash scripts
 ----------------------------------
