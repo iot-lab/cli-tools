@@ -115,7 +115,7 @@ Examples:
 
     * wait that given experiment gets in state Launching or Running by checking
       every second and timeout after 60 seconds
-        $ iotlab-experiment -i 1234 --state Launching,Running --step 1 \
+        $ iotlab-experiment wait -i 1234 --state Launching,Running --step 1 \
 --timeout 60
 """
 

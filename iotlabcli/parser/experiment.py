@@ -441,7 +441,7 @@ def parser_add_wait_subparser(
     wait_parser.add_argument(
         "--state",
         default="Running",
-        help="wait states `State1,State2` or Finished, default 'Running'",
+        help="wait states `State1,State2`, default 'Running'",
     )
     wait_parser.add_argument(
         "--step", default=5, type=int, help="Wait time in seconds between each check"
