@@ -1154,13 +1154,20 @@ def wait_experiment_parser(opts: argparse.Namespace) -> Any:
     api = rest.Api(user, passwd)
 
     exp_id = helpers.get_current_experiment(api, opts.experiment_id, running_only=False)
+    wait = functools.partial(
+        experiment.wait_experiment,
+        api,
+        exp_id,
+        opts.state,
+        opts.step,
+        opts.timeout,
+        opts.cancel_on_timeout,
+    )
+    if common.on_terminal(opts):
+        return watch.wait_experiment(exp_id, wait)
 
     sys.stderr.write(f"Waiting that experiment {exp_id} gets in state {opts.state}\n")
-    opts.view = functools.partial(views.experiment_state, exp_id)
-
-    return experiment.wait_experiment(
-        api, exp_id, opts.state, opts.step, opts.timeout, opts.cancel_on_timeout
-    )
+    return wait()
 
 
 def experiment_parse_and_run(opts: argparse.Namespace) -> Any:

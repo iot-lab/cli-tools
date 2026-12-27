@@ -19,22 +19,26 @@
 # The fact that you are presently reading this means that you have had
 # knowledge of the CeCILL license and that you accept its terms.
 
-"""Test the display of an experiment until its end"""
+"""Test the displays of an experiment that changes: get --watch and wait"""
 
+import os
 import re
 from io import StringIO
 
 import pytest
 
 from iotlabcli.parser import watch
+from iotlabcli.tests.my_mock import TtyStringIO
 from iotlabcli.tests.terminal_test import experiment_output, http_error
-from iotlabcli.tests.views_test import DEPLOYMENT, RUNNING, WAITING, ended
+from iotlabcli.tests.views_test import DEPLOYMENT, RUNNING, WAITING, ended, lines
 
 # pylint: disable=redefined-outer-name
 
 EXPERIMENT = "get experiments/421337"
 WATCH = "get -p --watch -i 421337"
+WAIT = "wait -i 421337"
 WAITING_EXPERIMENT = {**WAITING, "id": 421337}
+LAUNCHING = {**WAITING_EXPERIMENT, "state": "Launching"}
 
 
 @pytest.fixture
@@ -260,3 +264,177 @@ def test_deployment(api):
     assert watch.deployment(client(), WAITING) is None
     assert watch.deployment(client(), {}) is None
     assert not api.requests
+
+
+def wait_output(command=WAIT, code=0, stdout=None):
+    """What wait writes on a terminal, without escape sequences, and its exit
+    status is checked"""
+    stdout = stdout or TtyStringIO()
+    status = 0
+    try:
+        experiment_output(command, stdout)
+    except SystemExit as err:
+        status = err.code
+    assert status == code
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", stdout.getvalue())
+
+
+def wait_drawings(command=WAIT, code=0, stdout=None):
+    """Each different drawing of the line: the spinner is a *, the time spent
+    is removed"""
+    drawings = []
+    for drawing in wait_output(command, code, stdout).split("\r"):
+        drawing = re.sub(r"^\S (Experiment.*)  \d+ s$", r"* \1", drawing)
+        if drawing not in drawings[-1:]:
+            drawings.append(drawing)
+    return [re.sub(r" at \d[-\d: ]+\d", " at HOUR", drawing) for drawing in drawings]
+
+
+def test_wait_until_running(steps, api, capsys):
+    """One line drawn again at each answer, then the last state"""
+    waited = steps(WAITING_EXPERIMENT, LAUNCHING, RUNNING)
+    assert wait_drawings() == [
+        "* Experiment 421337",
+        "* Experiment 421337  Waiting, expected to start at HOUR",
+        "* Experiment 421337  Launching",
+        "* Experiment 421337  Running, ends at HOUR",
+        "Experiment 421337  Running, ends at HOUR\n",
+    ]
+    assert not capsys.readouterr().err
+    assert waited == [5, 5]
+    assert api.requests == [EXPERIMENT] * 3
+
+
+@pytest.mark.parametrize(
+    "command, stdout",
+    ((WAIT, StringIO()), (f"{WAIT} --json", TtyStringIO())),
+    ids=["pipe", "json"],
+)
+def test_wait_in_a_script(steps, capsys, command, stdout):
+    """The state in JSON, and the sentence of always"""
+    steps(WAITING_EXPERIMENT, RUNNING)
+    assert wait_output(command, stdout=stdout) == '"Running"\n'
+    expected = "Waiting that experiment 421337 gets in state Running\n"
+    assert capsys.readouterr().err == expected
+
+
+@pytest.mark.parametrize(
+    "term, pager",
+    (("xterm-color", "cat"), ("dumb", "less")),
+    ids=["notebook cell", "dumb terminal"],
+)
+def test_wait_not_redrawn(steps, monkeypatch, term, pager):
+    """One line per state where a drawing does not replace the last one"""
+    steps(WAITING_EXPERIMENT, WAITING_EXPERIMENT, LAUNCHING, RUNNING)
+    monkeypatch.setenv("TERM", term)
+    monkeypatch.setenv("GIT_PAGER", pager)
+    assert wait_drawings() == [
+        "Experiment 421337  Waiting, expected to start at HOUR\n"
+        "Experiment 421337  Launching\n"
+        "Experiment 421337  Running, ends at HOUR\n"
+    ]
+
+
+def test_wait_in_the_background(steps, monkeypatch):
+    """Started with &: nothing is drawn over what is typed, but the last state"""
+
+    class Stdout(TtyStringIO):
+        """A terminal given to another command"""
+
+        def fileno(self):
+            return 1
+
+    steps(WAITING_EXPERIMENT, LAUNCHING, RUNNING)
+    monkeypatch.setattr(os, "tcgetpgrp", lambda _: os.getpgrp() + 1)
+    expected = ["Experiment 421337  Running, ends at HOUR\n"]
+    assert wait_drawings(stdout=Stdout()) == expected
+
+
+def test_wait_stopped(steps, capsys):
+    """The last state stays above the error"""
+    steps(WAITING_EXPERIMENT, ended("Stopped"))
+    assert wait_drawings(code=1)[-1] == "Experiment 421337  Stopped\n"
+    assert "already in state 'Stopped'" in capsys.readouterr().err
+
+
+def test_wait_timeout(steps, api, capsys, monkeypatch):
+    """Why the experiment is cancelled: it was expected to start later"""
+    steps(WAITING_EXPERIMENT, WAITING_EXPERIMENT)
+    timeout = iter((False, True))
+    monkeypatch.setattr("iotlabcli.experiment._timeout", lambda *_: next(timeout))
+    api.answers["delete experiments/421337"] = {"id": 421337, "status": "Ok"}
+    shown = wait_drawings(f"{WAIT} --timeout 30 --cancel-on-timeout", code=1)
+    assert shown[-1] == "Experiment 421337  Waiting, expected to start at HOUR\n"
+    assert "Timeout reached, cancelling experiment 421337" in capsys.readouterr().err
+    assert api.requests == [EXPERIMENT, "delete experiments/421337"]
+
+
+@pytest.mark.parametrize("term", ("xterm", "dumb"))
+def test_wait_left(steps, capsys, monkeypatch, term):
+    """Ctrl-C is an error for the next command, the experiment goes on: the
+    word Stopped would be read as its state"""
+    steps(LAUNCHING, KeyboardInterrupt)
+    monkeypatch.setenv("TERM", term)
+    expected = "Experiment 421337  Launching\nExperiment 421337 goes on\n"
+    assert wait_drawings(code=1)[-1] == expected
+    assert not capsys.readouterr().err
+
+
+def test_wait_unknown_answer(steps):
+    """The state is enough"""
+    steps({"state": "Waiting"}, {**RUNNING, "start_date": "yesterday"})
+    assert wait_drawings() == [
+        "* Experiment 421337",
+        "* Experiment 421337  Waiting",
+        "* Experiment 421337  Running",
+        "Experiment 421337  Running\n",
+    ]
+
+
+def test_wait_cursor(steps):
+    """The cursor is not hidden, as with --watch"""
+    steps(RUNNING)
+    shown = experiment_output(WAIT)
+    before = shown[: shown.index("Running")]
+    assert before.rindex("\x1b[?25h") > before.rindex("\x1b[?25l")
+
+
+def test_wait_without_utf8(steps):
+    """A terminal that has only ASCII characters"""
+
+    class Stdout(TtyStringIO):
+        """A terminal in the C locale"""
+
+        encoding = "ascii"
+
+    steps(WAITING_EXPERIMENT, RUNNING)
+    assert wait_output(stdout=Stdout()).isascii()
+    steps(WAITING_EXPERIMENT, RUNNING)
+    assert not wait_output().isascii()
+
+
+@pytest.mark.parametrize(
+    "seconds, expected", ((0, "0 s"), (59.9, "59 s"), (125, "2 min 5 s"))
+)
+def test_wait_time_spent(monkeypatch, seconds, expected):
+    """The time spent to wait"""
+    now = [1000.0]
+    monkeypatch.setattr(watch.time, "monotonic", lambda: now[0])
+    exp = watch.WaitedExperiment(421337)
+    now[0] += seconds
+    (line,) = lines(exp)
+    assert line[2:] == f"Experiment 421337  {expected}"
+
+
+def test_in_foreground(monkeypatch):
+    """The commands that can't tell are not in the background"""
+    monkeypatch.setattr("sys.stdout", StringIO())
+    assert watch.in_foreground()  # no file descriptor
+    terminal = type("Stdout", (), {"fileno": lambda _: 1})()
+    monkeypatch.setattr("sys.stdout", terminal)
+    monkeypatch.setattr(os, "tcgetpgrp", lambda _: os.getpgrp())
+    assert watch.in_foreground()
+    monkeypatch.setattr(os, "tcgetpgrp", lambda _: os.getpgrp() + 1)
+    assert not watch.in_foreground()
+    monkeypatch.delattr(os, "tcgetpgrp")
+    assert watch.in_foreground()  # Windows

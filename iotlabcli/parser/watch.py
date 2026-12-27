@@ -19,16 +19,20 @@
 # The fact that you are presently reading this means that you have had
 # knowledge of the CeCILL license and that you accept its terms.
 
-"""Display of an experiment until its end, and its deployment"""
+"""Displays of an experiment that changes: until its end (get --watch), or
+until the state waited for (wait). And its deployment"""
 
 import os
+import sys
 import time
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, NamedTuple
 from urllib.error import HTTPError
 
 from rich.console import Group, RenderableType
 from rich.live import Live
+from rich.spinner import Spinner
 from rich.text import Text
 
 from iotlabcli import experiment
@@ -39,6 +43,8 @@ from iotlabcli.parser import common, views
 STEP = 5
 # seconds before a request without answer is given up
 TIMEOUT = 30
+# drawings of the line of iotlab-experiment wait in a second, for its spinner
+WAIT_DRAWINGS = 10
 
 # Given by ipykernel to the commands of the notebook cells, the terminal of
 # JupyterLab does not have them
@@ -152,3 +158,93 @@ def watch_experiment(api: Any, exp_id: int) -> None:
         live.update(exp.last.view)  # drawn at the end of the display
     if not exp.ended():
         common.show(exp.left())
+
+
+def in_foreground() -> bool:
+    """The shell gives the terminal to the command. Not when it is started
+    with &, or goes on with bg: a display would be drawn over what is typed"""
+    try:
+        return os.tcgetpgrp(sys.stdout.fileno()) == os.getpgrp()
+    except (AttributeError, OSError):  # Windows, not a terminal with a shell
+        return True
+
+
+class _ForegroundLive(Live):
+    """A display drawn in the foreground only, its end always"""
+
+    def refresh(self) -> None:
+        if in_foreground() or not self.is_started:
+            super().refresh()
+
+
+class WaitedExperiment:  # pylint: disable=too-few-public-methods
+    """An experiment on one line while its state is waited for"""
+
+    def __init__(self, exp_id: int) -> None:
+        self.exp_id = exp_id
+        self.line = Text(f"Experiment {exp_id}")
+        self.since = time.monotonic()
+        # rich draws the tables in ASCII when it has to, not the spinners
+        ascii_only = common.console().options.ascii_only
+        self.spinner = Spinner("line" if ascii_only else "dots")
+
+    def update(self, exp: dict[str, Any]) -> bool:
+        """Read an answer of the API, True when the line is another one"""
+        last = self.line
+        try:
+            self.line = views.experiment_state(exp)
+        except common.UNKNOWN_RESULT:  # its dates: the state is enough
+            known = {"id": self.exp_id, "state": exp["state"]}
+            self.line = views.experiment_state(known)
+        return self.line != last
+
+    def __rich__(self) -> RenderableType:
+        """The line between a spinner and the time spent to wait"""
+        now = time.monotonic()
+        minutes, seconds = divmod(int(now - self.since), 60)
+        spent = f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
+        self.spinner.text = Text.assemble(self.line, "  ", (spent, "dim"))
+        return self.spinner.render(now)
+
+
+def _wait_on_one_line(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:
+    """The line is drawn again, its last state stays on the terminal"""
+    with _ForegroundLive(
+        exp, console=common.console(), refresh_per_second=WAIT_DRAWINGS
+    ) as live:
+        live.console.show_cursor(True)  # as in watch_experiment
+
+        def progress(answer: dict[str, Any]) -> None:
+            exp.update(answer)
+            live.refresh()
+
+        try:
+            wait(progress=progress)
+        finally:
+            live.update(exp.line)
+
+
+def _wait_on_several_lines(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:
+    """One line per state, where a drawing does not replace the last one"""
+
+    def progress(answer: dict[str, Any]) -> None:
+        if exp.update(answer):
+            common.show(exp.line)
+
+    wait(progress=progress)
+
+
+def wait_experiment(exp_id: int, wait: Callable[..., Any]) -> None:
+    """Display the state of an experiment while it is waited for. Ctrl-C ends
+    the command, the experiment goes on
+    :param wait: experiment.wait_experiment with its arguments but `progress`"""
+    exp = WaitedExperiment(exp_id)
+    redrawn = can_display() and not in_notebook()
+    try:
+        if redrawn:
+            _wait_on_one_line(exp, wait)
+        else:
+            _wait_on_several_lines(exp, wait)
+    except KeyboardInterrupt:
+        common.show(f"Experiment {exp_id} goes on")
+        sys.exit(1)

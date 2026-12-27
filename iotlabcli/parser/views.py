@@ -244,6 +244,14 @@ def _expected_start(exp: dict[str, Any], sentence: str) -> str:
     return f"{sentence} {_moment(expected)}" if expected else ""
 
 
+def _expected_end(exp: dict[str, Any]) -> str:
+    """The end of a running experiment"""
+    start = _start(exp)
+    if start is None or exp["state"] != "Running":
+        return ""  # Finishing: stopped before, or already past
+    return f", ends at {_moment(start + timedelta(minutes=exp['submitted_duration']))}"
+
+
 # # # # # # # # # #
 # One experiment  #
 # # # # # # # # # #
@@ -277,7 +285,7 @@ def _time(exp: dict[str, Any]) -> RenderableType:
         return _ended_time(exp, start)
     if start is None:
         return _duration(exp, "") + _expected_start(exp, ", expected to start at")
-    return _running_time(exp, start)
+    return _running_time(exp)
 
 
 def _ended_time(exp: dict[str, Any], start: datetime | None) -> str:
@@ -308,13 +316,10 @@ class _Progress:  # pylint: disable=too-few-public-methods
         yield _grid([(self.progress, self.text)]) if wide else self.text
 
 
-def _running_time(exp: dict[str, Any], start: datetime) -> _Progress:
+def _running_time(exp: dict[str, Any]) -> _Progress:
     """How long the experiment has been running, and its end"""
-    asked = exp["submitted_duration"]
-    end = f", ends at {_moment(start + timedelta(minutes=asked))}"
-    if exp["state"] == "Finishing":
-        end = ""  # stopped before, or already past
-    return _Progress(exp["effective_duration"], asked, _duration(exp, " of ") + end)
+    text = _duration(exp, " of ") + _expected_end(exp)
+    return _Progress(exp["effective_duration"], exp["submitted_duration"], text)
 
 
 def _start_fact(exp: dict[str, Any]) -> tuple[str, str]:
@@ -567,9 +572,12 @@ def experiment_stopped(answer: dict[str, Any]) -> Text:
     return _text(f"Experiment {answer['id']}: {answer['status']}")
 
 
-def experiment_state(exp_id: int, answer: str) -> Text:
-    """State of an experiment after wait"""
-    return Text.assemble(f"Experiment {exp_id}  ", _state(answer))
+def experiment_state(exp: dict[str, Any]) -> Text:
+    """State of an experiment on one line, and when it starts or ends"""
+    when = _expected_end(exp)
+    if exp["state"] == "Waiting":
+        when = _expected_start(exp, ", expected to start at")
+    return Text.assemble(f"Experiment {exp['id']}  ", _state(exp["state"]), when)
 
 
 def experiment_archive(exp_id: int, _: str) -> str:

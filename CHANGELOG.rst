@@ -16,6 +16,10 @@ Changelog
   terminal
 - iotlab-experiment get -p --watch: displays an experiment until its end, in a
   terminal and not in a notebook cell
+- iotlab-experiment wait: on a terminal, the state of the experiment while it is
+  waited for, with its expected start or its end. One line drawn again, one line
+  per state in a notebook cell. ``wait_experiment`` has a ``progress`` argument
+  for it, called with each answer of the API
 - on a terminal, the long outputs are shortened: the first 50 nodes, the last 50
   experiments, the first numbers of each group in iotlab-status --nodes-ids.
   ``--limit 0`` shows everything, iotlab-status has a --limit option for it

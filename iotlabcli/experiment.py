@@ -314,6 +314,7 @@ def wait_experiment(  # pylint: disable=too-many-arguments,too-many-positional-a
     step: int = 5,
     timeout: float = WAIT_TIMEOUT_DEFAULT,
     cancel_on_timeout: bool = False,
+    progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> str | None:
     """Wait for the experiment to be in `states`.
 
@@ -325,11 +326,15 @@ def wait_experiment(  # pylint: disable=too-many-arguments,too-many-positional-a
     :param step: time to wait between each server check
     :param timeout: timeout if wait takes too long
     :param cancel_on_timeout: cancel the experiment if the timeout is reached
+    :param progress: called with the experiment at each server check
     """
 
     def _state_function():
         """Get current user experiment state."""
-        return get_experiment(api, exp_id, "")["state"]
+        exp = get_experiment(api, exp_id, "")
+        if progress is not None:
+            progress(exp)
+        return exp["state"]
 
     def _stop_function():
         """Cancel submitted user experiment."""

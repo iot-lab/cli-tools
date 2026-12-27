@@ -220,6 +220,35 @@ def test_experiment_waiting_without_expected_start():
 @pytest.mark.parametrize(
     "exp, expected",
     (
+        (WAITING, "Experiment 421340  Waiting, expected to start at 14:40"),
+        (
+            {**WAITING, "scheduled_date": "2026-12-28T08:00:00Z"},
+            "Experiment 421340  Waiting, expected to start at 2026-12-28 09:00",
+        ),
+        ({**WAITING, "scheduled_date": None}, "Experiment 421340  Waiting"),
+        ({**WAITING, "state": "Launching"}, "Experiment 421340  Launching"),
+        (RUNNING, "Experiment 421337  Running, ends at 14:32"),
+        ({**RUNNING, "state": "Finishing"}, "Experiment 421337  Finishing"),
+        (ended("Stopped"), "Experiment 421337  Stopped"),
+    ),
+    ids=[
+        "waiting",
+        "reservation",
+        "start not known",
+        "launching",
+        "running",
+        "finishing",
+        "stopped",
+    ],
+)
+def test_experiment_state(exp, expected):
+    """One line: the state, and what comes next when it is known"""
+    assert lines(views.experiment_state(exp)) == [expected]
+
+
+@pytest.mark.parametrize(
+    "exp, expected",
+    (
         (ended(), "30 min, ended at 2026-12-25 17:04"),
         (
             ended("Stopped", effective_duration=4, stop_date="2026-12-25T15:38:50Z"),
@@ -501,7 +530,6 @@ def test_one_line_results():
     assert lines(views.experiment_stopped({"id": 123, "status": "Delete request"})) == [
         "Experiment 123: Delete request"
     ]
-    assert lines(views.experiment_state(123, "Running")) == ["Experiment 123  Running"]
     assert lines(views.experiment_archive(123, "Written")) == [
         "Experiment 123 written to 123.tar.gz"
     ]
