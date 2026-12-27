@@ -25,13 +25,14 @@ until the state waited for (wait). And its deployment"""
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any, NamedTuple
 from urllib.error import HTTPError
 
-from rich.console import Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.live import Live
+from rich.segment import Segment
 from rich.spinner import Spinner
 from rich.text import Text
 
@@ -61,6 +62,28 @@ def deployment(api: Any, exp: dict[str, Any]) -> dict[str, list[str]] | None:
     except (HTTPError, RuntimeError, *common.UNKNOWN_RESULT):
         pass
     return None
+
+
+class _Drawing:  # pylint: disable=too-few-public-methods
+    """A view drawn again later, above an empty line for what the terminal
+    writes: after a line as wide as it, the ^C of Ctrl-C would move the cursor to
+    the next one, and the first line of the view would not be erased"""
+
+    def __init__(self, view: RenderableType) -> None:
+        self.view = view
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> Iterator[Segment]:
+        lines = console.render_lines(self.view, options, pad=False)
+        room = options.size.height - 1
+        if len(lines) > room:  # cut here, rich would cut the empty line
+            cut = Segment("...", console.get_style("live.ellipsis"))
+            lines = [*lines[: room - 1], [cut]]
+        for line in lines:
+            yield from line
+            yield Segment.line()
+        yield Segment.line()
 
 
 class Answer(NamedTuple):
@@ -153,7 +176,7 @@ def watch_experiment(api: Any, exp_id: int, limit: int | None) -> None:
         live.console.show_cursor(True)
         try:
             while not exp.ended():
-                live.update(exp.display(), refresh=True)
+                live.update(_Drawing(exp.display()), refresh=True)
                 time.sleep(STEP)
                 exp.ask_again()
         except KeyboardInterrupt:
@@ -219,13 +242,13 @@ class WaitedExperiment:
         """The line, and the nodes when they are known"""
         return Group(line) if self.nodes is None else Group(line, "", self.nodes)
 
-    def __rich__(self) -> Group:
+    def __rich__(self) -> _Drawing:
         """The line between a spinner and the time spent to wait, the nodes"""
         now = time.monotonic()
         minutes, seconds = divmod(int(now - self.since), 60)
         spent = f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
         self.spinner.text = Text.assemble(self.line, "  ", (spent, "dim"))
-        return self.with_nodes(self.spinner.render(now))
+        return _Drawing(self.with_nodes(self.spinner.render(now)))
 
 
 def _wait_redrawn(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:

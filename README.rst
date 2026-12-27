@@ -93,7 +93,8 @@ written as in the ``-l`` option:
     saclay     a8      101+103    success
 
 ``iotlab-experiment get -p --watch`` displays the experiment until its end.
-It needs a terminal: a notebook cell is not redrawn.
+Ctrl-C leaves the display, the experiment goes on. It needs a terminal: a
+notebook cell is not redrawn.
 
 ``iotlab-experiment wait`` shows the state of the experiment until it runs, with
 the start expected by the scheduler and the time spent to wait. The nodes are

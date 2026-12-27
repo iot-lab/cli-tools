@@ -21,6 +21,7 @@
 
 """Test the displays of an experiment that changes: get --watch and wait"""
 
+import contextlib
 import os
 import re
 from io import StringIO
@@ -438,6 +439,47 @@ def test_wait_left(steps, capsys, monkeypatch, term):
     assert not capsys.readouterr().err
 
 
+def screen(output, width, height):
+    """Text of a terminal after an output. After a line as wide as the terminal,
+    the next character goes to the next line. The cursor does not go above the
+    top of the terminal"""
+    shown = [""]
+    row = 0
+    for part in re.findall(r"\x1b\[[0-9;?]*[A-Za-z]|.|\n", output):
+        wrapped = part.isprintable() and len(shown[row]) == width
+        row += {"\n": 1, "\x1b[1A": -1}.get(part, int(wrapped))
+        shown += [""] * (row == len(shown))
+        row = max(row, len(shown) - height, 0)
+        if part == "\x1b[2K":
+            shown[row] = ""
+        elif part.isprintable():
+            shown[row] += part
+    return "\n".join(shown).rstrip()
+
+
+@pytest.mark.parametrize("height", (40, 10), ids=["whole", "cut"])
+@pytest.mark.parametrize("command", (WATCH, f"{WAIT} --state Terminated"))
+def test_screen_after_ctrl_c(steps, monkeypatch, command, height):
+    """Only the last state stays. The terminal writes ^C where the cursor is: at
+    the end of a table as wide as it, the cursor would go to the next line"""
+    stdout = TtyStringIO()
+
+    def ctrl_c(_):
+        stdout.write("^C")
+        raise KeyboardInterrupt
+
+    steps(RUNNING)
+    monkeypatch.setenv("COLUMNS", "60")
+    monkeypatch.setenv("LINES", str(height))
+    monkeypatch.setattr(watch.time, "sleep", ctrl_c)
+    with contextlib.suppress(SystemExit):  # the status of wait
+        experiment_output(command, stdout)
+    shown = screen(stdout.getvalue(), 60, height)
+    assert re.match("Experiment 421337.*  Running", shown)
+    assert shown.endswith("\nExperiment 421337 goes on")
+    assert "^C" not in shown
+
+
 def test_wait_unknown_answer(steps):
     """The state is enough"""
     steps({"state": "Waiting"}, {**RUNNING, "start_date": "yesterday"})
@@ -480,8 +522,7 @@ def test_wait_time_spent(monkeypatch, seconds, expected):
     monkeypatch.setattr(watch.time, "monotonic", lambda: now[0])
     exp = watch.WaitedExperiment(None, 421337)
     now[0] += seconds
-    (line,) = lines(exp)
-    assert line[2:] == f"Experiment 421337  {expected}"
+    assert lines(exp)[0][2:] == f"Experiment 421337  {expected}"
 
 
 def test_in_foreground(monkeypatch):
