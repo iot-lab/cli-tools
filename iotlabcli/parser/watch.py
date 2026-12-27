@@ -74,10 +74,11 @@ class Answer(NamedTuple):
 class WatchedExperiment:
     """An experiment asked again until its end"""
 
-    def __init__(self, api: Any, exp_id: int) -> None:
+    def __init__(self, api: Any, exp_id: int, limit: int) -> None:
         self.api = api
         self.api.timeout = TIMEOUT
         self.exp_id = exp_id
+        self.limit = limit
         self.nodes: dict[str, list[str]] | None = None
         self.answering = True
         self.last = self._ask()
@@ -87,7 +88,7 @@ class WatchedExperiment:
         try:
             exp = experiment.get_experiment(self.api, self.exp_id)
             self.nodes = self.nodes or deployment(self.api, exp)
-            view = views.experiment_details(exp, self.nodes)
+            view = views.experiment_details(exp, self.nodes, self.limit)
             return Answer(exp["state"], view, f"{datetime.now():%H:%M:%S}")
         except common.UNKNOWN_RESULT as err:
             raise RuntimeError(f"Unknown answer of the API: {err!r}")
@@ -140,10 +141,12 @@ def can_display() -> bool:
     return not common.console().is_dumb_terminal
 
 
-def watch_experiment(api: Any, exp_id: int) -> None:
+def watch_experiment(api: Any, exp_id: int, limit: int | None) -> None:
     """Display an experiment until its end. Ctrl-C leaves the display, the
-    experiment goes on"""
-    exp = WatchedExperiment(api, exp_id)
+    experiment goes on
+    :param limit: lines of the nodes, all of them with 0"""
+    limit = views.LIVE_LINES if limit is None else limit
+    exp = WatchedExperiment(api, exp_id, limit)
     with Live(console=common.console(), auto_refresh=False) as live:
         # hidden by rich: a display suspended (Ctrl-Z) or killed would leave a
         # terminal without cursor

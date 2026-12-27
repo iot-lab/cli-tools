@@ -26,6 +26,8 @@ returns what rich prints. It raises on a result it does not know (KeyError,
 TypeError...): common.output_result then prints the JSON.
 """
 
+# pylint: disable=too-many-lines
+
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -36,6 +38,7 @@ from rich import box
 from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.measure import Measurement
 from rich.progress_bar import ProgressBar
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
@@ -67,9 +70,14 @@ UNKNOWN_POSITION = "-- -- --"
 DEPLOYED = "success"
 BAR_WIDTH = 30
 
-# lines of the long outputs without --limit: the testbed has more than 1600
-# nodes, and some users thousands of experiments
+# lines of the long outputs without --limit, under their titles: the testbed has
+# more than 1600 nodes, and some users thousands of experiments
 MAX_LINES = 50
+# the same for the nodes in the displays drawn again, --watch and wait: they fit
+# in a terminal of 24 lines
+LIVE_LINES = 10
+# titles of a table and the rule below
+TITLE_LINES = 2
 # options of iotlab-status that choose the nodes
 TESTBED_FILTERS = "--site, --archi and --state"
 
@@ -83,6 +91,11 @@ HASHED_NAME_RE = re.compile(r"([0-9a-f]{8})[0-9a-f]{24}_(.+)")
 
 # value and style of a cell
 Cell = tuple[str, str]
+FAILED: Cell = ("failed", "bold red")
+# title of the result of the deployment
+RESULT = "Deployment"
+# nodes of a site and an archi, with the same cells
+Groups = list[tuple[common.NodesGroup, tuple[Cell, ...]]]
 
 
 def _text(value: Any, style: str = "") -> Text:
@@ -146,18 +159,36 @@ class _Table(Table):
 
 
 class _ShortenedTable:  # pylint: disable=too-few-public-methods
-    """A table, or a shorter one and a note when it has too many lines"""
+    """A table, or when it has too many lines a shorter one and its note: the
+    first with one line per row, or the last one"""
 
-    def __init__(self, table: Table, shorter: Table, note: str, limit: int) -> None:
+    def __init__(
+        self, table: Table, shorter: Sequence[tuple[Table, str]], limit: int
+    ) -> None:
         self.table = table
-        self.shorter = Group(shorter, "", note)
+        self.shorter = shorter
         self.limit = limit
+        # by width of the terminal: wait draws the nodes 10 times per second
+        self.drawn: dict[int, list[Segment]] = {}
+
+    def _choose(self, console: Console, options: ConsoleOptions) -> RenderableType:
+        def lines(table: Table) -> int:
+            return len(console.render_lines(table, options)) - TITLE_LINES
+
+        if lines(self.table) <= self.limit:
+            return self.table
+        fitting = (item for item in self.shorter if lines(item[0]) == item[0].row_count)
+        table, note = next(fitting, self.shorter[-1])
+        return Group(table, "", note)
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
-    ) -> Iterator[RenderableType]:
-        fits = len(console.render_lines(self.table, options)) <= self.limit
-        yield self.table if fits else self.shorter
+    ) -> Iterator[Segment]:
+        width = options.max_width
+        if width not in self.drawn:
+            chosen = self._choose(console, options)
+            self.drawn[width] = list(console.render(chosen, options))
+        yield from self.drawn[width]
 
 
 def _table(columns: Sequence[str], rows: Iterable[Sequence[RenderableType]]) -> Table:
@@ -258,10 +289,13 @@ def _expected_end(exp: dict[str, Any]) -> str:
 
 
 def experiment_details(
-    exp: dict[str, Any], deployment: dict[str, list[str]] | None = None
+    exp: dict[str, Any],
+    deployment: dict[str, list[str]] | None = None,
+    limit: int | None = None,
 ) -> Group:
     """State, time and nodes of an experiment
-    :param deployment: the nodes per result of the deployment, once started"""
+    :param deployment: the nodes per result of the deployment, once started
+    :param limit: lines of the nodes, all of them with 0"""
     title = [_text(f"Experiment {exp['id']}", "bold"), _text(exp.get("name") or "")]
     title.append(_state(exp["state"]))
     facts: list[tuple[str, RenderableType]] = [
@@ -274,7 +308,7 @@ def experiment_details(
         "",
         _grid(facts + _scripts_facts(exp), "dim"),
         "",
-        _nodes_table(exp, deployment),
+        _experiment_nodes(exp, deployment, _limit(limit)),
     )
 
 
@@ -367,14 +401,14 @@ def _sites(sites: Iterable[str]) -> str:
 
 def launched_nodes(
     exp: dict[str, Any], deployment: dict[str, list[str]] | None = None
-) -> Table | None:
+) -> RenderableType | None:
     """The nodes and what they run from the launch of the experiment, when OAR
     has chosen them. None before
     :param deployment: the nodes per result of the deployment, once started"""
     launched = exp["state"] in ("toLaunch", "Launching") or started(exp)
     if not launched or _asked_by_properties(exp):
         return None
-    return _nodes_table(exp, deployment)
+    return _experiment_nodes(exp, deployment, LIVE_LINES)
 
 
 def _asked_by_properties(exp: dict[str, Any]) -> bool:
@@ -382,15 +416,36 @@ def _asked_by_properties(exp: dict[str, Any]) -> bool:
     return any(isinstance(node, dict) for node in exp["nodes"])
 
 
-def _nodes_table(exp: dict[str, Any], deployment: dict[str, list[str]] | None) -> Table:
-    """The nodes and what they run, one line per group of the same nodes"""
-    columns = _nodes_columns(exp, deployment)
-    values = list(columns.values())
+def _experiment_nodes(
+    exp: dict[str, Any], deployment: dict[str, list[str]] | None, limit: int
+) -> RenderableType:
+    """The nodes and what they run, one line per group of the same nodes. A
+    shorter table when it has more lines than the limit, 0 for none"""
+    nodes, columns = exp["nodes"], _nodes_columns(exp, deployment)
+    titles = ["Site", "Archi", "Nodes", *columns]
     if _asked_by_properties(exp):
-        rows = _alias_rows(exp["nodes"], values)
+        rows = _alias_rows(nodes, columns)
+        shorter = [(titles, rows)]
     else:
-        rows = _physical_rows(exp["nodes"], values)
-    return _table(["Site", "Archi", "Nodes", *columns], rows)
+        rows = _physical_rows(_nodes_groups(nodes, columns))
+        shorter = _short_physical_rows(nodes, columns, limit)
+    table = _table(titles, rows)
+    if limit == 0:
+        return table
+    note = f"iotlab-experiment get -p -i {exp['id']} --limit 0 shows all the nodes."
+    return _ShortenedTable(
+        table,
+        [
+            (_table(titles, rows[:limit]), _groups_note(len(rows), limit) + note)
+            for titles, rows in shorter
+        ],
+        limit,
+    )
+
+
+def _groups_note(count: int, limit: int) -> str:
+    """How many groups of nodes are shown, when it is not all of them"""
+    return f"{limit} of {count} groups of nodes.\n" if count > limit else ""
 
 
 def _nodes_columns(
@@ -398,8 +453,8 @@ def _nodes_columns(
 ) -> dict[str, dict[str, Cell]]:
     """{title: {node: cell}}, without the columns that have nothing to show"""
     columns = {
-        "Deployment": {
-            node: (DEPLOYED, "green") if code == "0" else ("failed", "bold red")
+        RESULT: {
+            node: (DEPLOYED, "green") if code == "0" else FAILED
             for code, nodes in (deployment or {}).items()
             for node in nodes
         },
@@ -435,19 +490,22 @@ def _short_names(names: set[str]) -> dict[str, str]:
     }
 
 
-def _physical_rows(
-    nodes: Iterable[str], columns: list[dict[str, Cell]]
-) -> list[list[RenderableType]]:
-    """Lines of the nodes grouped by site, archi and cells"""
+def _nodes_groups(nodes: Iterable[str], columns: dict[str, dict[str, Cell]]) -> Groups:
+    """The nodes grouped by site, archi and cells"""
     same: dict[tuple[Cell, ...], list[str]] = {}
     for node in nodes:
-        cells = tuple(column.get(node, ("", "")) for column in columns)
+        cells = tuple(column.get(node, ("", "")) for column in columns.values())
         same.setdefault(cells, []).append(node)
     groups = [
         (group, cells)
         for cells, members in same.items()
         for group in common.nodes_groups(members)
     ]
+    return sorted(groups, key=lambda item: _group_key(item[0]))
+
+
+def _physical_rows(groups: Groups) -> list[list[RenderableType]]:
+    """Lines of the groups of nodes"""
     return [
         [
             _text(group.site),
@@ -455,8 +513,39 @@ def _physical_rows(
             _Nodes(group.ids),
             *(_text(*cell) for cell in cells),
         ]
-        for group, cells in sorted(groups, key=lambda item: _group_key(item[0]))
+        for group, cells in groups
     ]
+
+
+def _short_physical_rows(
+    nodes: Iterable[str], columns: dict[str, dict[str, Cell]], limit: int
+) -> list[tuple[list[str], list[list[RenderableType]]]]:
+    """Titles and lines of the groups of nodes: one line each, with their count
+    and their first numbers, the failed ones first. With what they run unless
+    it makes too many groups, then without it, for the narrow terminals"""
+    result = {name: cells for name, cells in columns.items() if name == RESULT}
+    tables = []
+    for shown in (columns, result):
+        groups = _nodes_groups(nodes, shown)
+        groups.sort(key=lambda item: FAILED not in item[1])
+        rows = [
+            [
+                _text(group.site),
+                _text(group.archi),
+                str(_count(group)),
+                _Nodes(group.ids, one_line=True),
+                *(_text(*cell) for cell in cells),
+            ]
+            for group, cells in groups
+        ]
+        if len(groups) <= limit or shown is result:
+            tables.append((["Site", "Archi", "Count", "Nodes", *shown], rows))
+    return tables
+
+
+def _count(group: common.NodesGroup) -> int:
+    """Number of nodes of a group, one for a name that is not the one of a node"""
+    return len(common.expand_short_nodes_list(group.ids)) if group.site else 1
 
 
 def _group_key(group: common.NodesGroup) -> tuple[str, str, int]:
@@ -466,7 +555,7 @@ def _group_key(group: common.NodesGroup) -> tuple[str, str, int]:
 
 
 def _alias_rows(
-    nodes: Iterable[dict[str, Any]], columns: list[dict[str, Cell]]
+    nodes: Iterable[dict[str, Any]], columns: dict[str, dict[str, Cell]]
 ) -> list[list[RenderableType]]:
     """Lines of the nodes asked by properties, not chosen yet"""
     return [
@@ -474,7 +563,7 @@ def _alias_rows(
             _text(node["properties"]["site"]),
             _text(node["properties"]["archi"]),
             _alias_nodes(node["nbnodes"], node["properties"].get("mobile")),
-            *(_text(*column.get(node["alias"], ("", ""))) for column in columns),
+            *(_text(*cells.get(node["alias"], ("", ""))) for cells in columns.values()),
         ]
         for node in nodes
     ]
@@ -743,9 +832,8 @@ def testbed_nodes_ids(
         "Some numbers are not shown. --limit 0 shows them all, "
         f"{TESTBED_FILTERS} choose the nodes."
     )
-    return _ShortenedTable(
-        table, _groups_table(rows, one_line=True), note, _limit(limit)
-    )
+    shorter = _groups_table(rows, one_line=True)
+    return _ShortenedTable(table, [(shorter, note)], _limit(limit))
 
 
 def _groups_table(

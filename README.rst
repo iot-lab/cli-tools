@@ -118,6 +118,11 @@ The long outputs are shortened, with a note that tells it: the nodes of
 the numbers of each group of nodes when it is longer than 50 lines. ``--limit``
 changes this number, ``--limit 0`` shows everything.
 
+The nodes of a large experiment are shortened after 50 lines in
+``iotlab-experiment get -p``, after 10 lines with ``--watch`` and in
+``iotlab-experiment wait``: one line per group of nodes, with their count and
+their first numbers, the failed ones first.
+
 In a pipe, a file or ``$(...)``, the commands print the JSON answer of the
 API, for the scripts. ``--json`` prints it on a terminal too, ``--jmespath``
 and ``--format`` query and format it: see FORMAT_OUTPUT_EXAMPLES.md.

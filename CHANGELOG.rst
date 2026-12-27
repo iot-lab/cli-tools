@@ -22,8 +22,9 @@ Changelog
   is not redrawn, one line per state, then the nodes. ``wait_experiment`` has a
   ``progress`` argument for it, called with each answer of the API
 - on a terminal, the long outputs are shortened: the first 50 nodes, the last 50
-  experiments, the first numbers of each group in iotlab-status --nodes-ids.
-  ``--limit 0`` shows everything, iotlab-status has a --limit option for it
+  experiments, the first numbers of each group in iotlab-status --nodes-ids and
+  for the nodes of a large experiment. ``--limit 0`` shows everything,
+  iotlab-status has a --limit option for it
 - iotlab-experiment wait ends when the experiment is stopped, or fails to
   start: it waited until its timeout
 - Api.timeout: seconds before a request without answer is an error, never by

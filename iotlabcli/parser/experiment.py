@@ -188,9 +188,9 @@ def parse_options() -> ArgumentParser:
         "--limit",
         type=int,
         help=(
-            "experiment list maximum length, or nodes shown on a terminal, all of "
-            f"them with 0 (default on a terminal: the last {views.MAX_LINES} "
-            f"experiments, the first {views.MAX_LINES} nodes)"
+            "experiment list maximum length, or lines of nodes shown on a "
+            "terminal, all of them with 0 (default on a terminal: "
+            f"{views.MAX_LINES}, {views.LIVE_LINES} with --watch)"
         ),
     )
 
@@ -1066,7 +1066,7 @@ def _watch_experiment(api: Any, opts: argparse.Namespace) -> None:
     if not (common.on_terminal(opts) and watch.can_display()):
         raise ValueError("--watch needs a terminal, and no --json nor query")
     exp_id = helpers.get_current_experiment(api, opts.experiment_id, running_only=False)
-    watch.watch_experiment(api, exp_id)
+    watch.watch_experiment(api, exp_id, opts.limit)
 
 
 def _get_one_experiment(api: Any, opts: argparse.Namespace) -> Any:
@@ -1078,7 +1078,9 @@ def _get_one_experiment(api: Any, opts: argparse.Namespace) -> Any:
         opts.view = functools.partial(views.experiment_archive, exp_id)
     if opts.get_cmd == "" and common.on_terminal(opts):
         opts.view = functools.partial(
-            views.experiment_details, deployment=watch.deployment(api, result)
+            views.experiment_details,
+            deployment=watch.deployment(api, result),
+            limit=opts.limit,
         )
     return result
 
