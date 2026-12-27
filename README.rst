@@ -95,13 +95,21 @@ written as in the ``-l`` option:
 ``iotlab-experiment get -p --watch`` displays the experiment until its end.
 It needs a terminal: a notebook cell is not redrawn.
 
-``iotlab-experiment wait`` shows the state of the experiment on one line until
-it runs, with the start expected by the scheduler and the time spent to wait:
+``iotlab-experiment wait`` shows the state of the experiment until it runs, with
+the start expected by the scheduler and the time spent to wait. The nodes are
+shown as soon as the scheduler has chosen them, then the result of their
+deployment:
 
 ::
 
     $ iotlab-experiment wait
-    Experiment 421337  Waiting, expected to start at 14:02  12 s
+    Experiment 421337  Launching  12 s
+
+    Site       Archi   Nodes     Firmware
+    -------------------------------------------
+    grenoble   m3      1         rpl-root.elf
+    grenoble   m3      2-10      rpl-node.elf
+    saclay     a8      101+103
 
 The long outputs are shortened, with a note that tells it: the nodes of
 ``iotlab-status --nodes`` and ``iotlab-experiment get --nodes`` stop at the first
@@ -116,7 +124,7 @@ and ``--format`` query and format it: see FORMAT_OUTPUT_EXAMPLES.md.
 
 In a notebook (JupyterLab), a ``!`` cell shows the tables, and Python code gets
 the JSON: ``answer = !iotlab-experiment get -p``. ``iotlab-experiment wait``
-prints one line per state in a cell.
+prints one line per state in a cell, then the nodes.
 
 Description
 -----------

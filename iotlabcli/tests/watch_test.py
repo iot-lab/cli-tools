@@ -27,10 +27,18 @@ from io import StringIO
 
 import pytest
 
-from iotlabcli.parser import watch
+from iotlabcli.parser import views, watch
 from iotlabcli.tests.my_mock import TtyStringIO
 from iotlabcli.tests.terminal_test import experiment_output, http_error
-from iotlabcli.tests.views_test import DEPLOYMENT, RUNNING, WAITING, ended, lines
+from iotlabcli.tests.views_test import (
+    ASCII,
+    DEPLOYMENT,
+    NOT_SET,
+    RUNNING,
+    WAITING,
+    ended,
+    lines,
+)
 
 # pylint: disable=redefined-outer-name
 
@@ -39,6 +47,8 @@ WATCH = "get -p --watch -i 421337"
 WAIT = "wait -i 421337"
 WAITING_EXPERIMENT = {**WAITING, "id": 421337}
 LAUNCHING = {**WAITING_EXPERIMENT, "state": "Launching"}
+# a moment later, OAR has chosen the nodes
+LAUNCHED = {**RUNNING, "state": "Launching", "start_date": NOT_SET}
 
 
 @pytest.fixture
@@ -280,29 +290,54 @@ def wait_output(command=WAIT, code=0, stdout=None):
 
 
 def wait_drawings(command=WAIT, code=0, stdout=None):
-    """Each different drawing of the line: the spinner is a *, the time spent
-    is removed"""
+    """Lines of each different drawing: the spinner is a *, the time spent is
+    removed"""
     drawings = []
     for drawing in wait_output(command, code, stdout).split("\r"):
-        drawing = re.sub(r"^\S (Experiment.*)  \d+ s$", r"* \1", drawing)
-        if drawing not in drawings[-1:]:
-            drawings.append(drawing)
-    return [re.sub(r" at \d[-\d: ]+\d", " at HOUR", drawing) for drawing in drawings]
+        shown = [line.rstrip() for line in drawing.translate(ASCII).splitlines()]
+        shown[0] = re.sub(r"^\S (Experiment.*)  \d+ s$", r"* \1", shown[0])
+        shown = [re.sub(r" at \d[-\d: ]+\d", " at HOUR", line) for line in shown]
+        if shown not in drawings[-1:]:
+            drawings.append(shown)
+    return drawings
+
+
+def wait_states(command=WAIT, code=0, stdout=None):
+    """The first line of each drawing, without the nodes"""
+    return [drawing[0] for drawing in wait_drawings(command, code, stdout)]
 
 
 def test_wait_until_running(steps, api, capsys):
     """One line drawn again at each answer, then the last state"""
     waited = steps(WAITING_EXPERIMENT, LAUNCHING, RUNNING)
-    assert wait_drawings() == [
+    assert wait_states() == [
         "* Experiment 421337",
         "* Experiment 421337  Waiting, expected to start at HOUR",
         "* Experiment 421337  Launching",
         "* Experiment 421337  Running, ends at HOUR",
-        "Experiment 421337  Running, ends at HOUR\n",
+        "Experiment 421337  Running, ends at HOUR",
     ]
     assert not capsys.readouterr().err
     assert waited == [5, 5]
-    assert api.requests == [EXPERIMENT] * 3
+    assert api.requests == [EXPERIMENT] * 3 + [f"{EXPERIMENT}/deployment"]
+
+
+def test_wait_nodes(steps):
+    """The nodes are shown as soon as OAR has chosen them, the result of their
+    deployment when the experiment runs"""
+    steps(WAITING_EXPERIMENT, LAUNCHING, LAUNCHED, RUNNING)
+    nodes = [drawing[1:] for drawing in wait_drawings()]
+    assert nodes[:3] == [[], [], []]
+    assert nodes[3] == ["", *lines(views.launched_nodes(RUNNING))]
+    assert nodes[-1] == ["", *lines(views.launched_nodes(RUNNING, DEPLOYMENT))]
+    assert "failed" in "".join(nodes[-1])
+
+
+def test_wait_nodes_without_deployment(steps, api):
+    """An API that does not give the deployment"""
+    api.answers[f"{EXPERIMENT}/deployment"] = http_error(500)
+    steps(RUNNING)
+    assert wait_drawings()[-1][1:] == ["", *lines(views.launched_nodes(RUNNING))]
 
 
 @pytest.mark.parametrize(
@@ -310,12 +345,13 @@ def test_wait_until_running(steps, api, capsys):
     ((WAIT, StringIO()), (f"{WAIT} --json", TtyStringIO())),
     ids=["pipe", "json"],
 )
-def test_wait_in_a_script(steps, capsys, command, stdout):
+def test_wait_in_a_script(steps, api, capsys, command, stdout):
     """The state in JSON, and the sentence of always"""
     steps(WAITING_EXPERIMENT, RUNNING)
     assert wait_output(command, stdout=stdout) == '"Running"\n'
     expected = "Waiting that experiment 421337 gets in state Running\n"
     assert capsys.readouterr().err == expected
+    assert api.requests == [EXPERIMENT] * 2
 
 
 @pytest.mark.parametrize(
@@ -324,14 +360,19 @@ def test_wait_in_a_script(steps, capsys, command, stdout):
     ids=["notebook cell", "dumb terminal"],
 )
 def test_wait_not_redrawn(steps, monkeypatch, term, pager):
-    """One line per state where a drawing does not replace the last one"""
-    steps(WAITING_EXPERIMENT, WAITING_EXPERIMENT, LAUNCHING, RUNNING)
+    """One line per state where a drawing does not replace the last one, then
+    the nodes once"""
+    steps(WAITING_EXPERIMENT, WAITING_EXPERIMENT, LAUNCHING, LAUNCHED, RUNNING)
     monkeypatch.setenv("TERM", term)
     monkeypatch.setenv("GIT_PAGER", pager)
-    assert wait_drawings() == [
-        "Experiment 421337  Waiting, expected to start at HOUR\n"
-        "Experiment 421337  Launching\n"
-        "Experiment 421337  Running, ends at HOUR\n"
+    drawings = wait_drawings()
+    assert len(drawings) == 1
+    assert drawings[0] == [
+        "Experiment 421337  Waiting, expected to start at HOUR",
+        "Experiment 421337  Launching",
+        "Experiment 421337  Running, ends at HOUR",
+        "",
+        *lines(views.launched_nodes(RUNNING, DEPLOYMENT)),
     ]
 
 
@@ -346,14 +387,31 @@ def test_wait_in_the_background(steps, monkeypatch):
 
     steps(WAITING_EXPERIMENT, LAUNCHING, RUNNING)
     monkeypatch.setattr(os, "tcgetpgrp", lambda _: os.getpgrp() + 1)
-    expected = ["Experiment 421337  Running, ends at HOUR\n"]
-    assert wait_drawings(stdout=Stdout()) == expected
+    shown = wait_output(stdout=Stdout())
+    assert shown.count("Experiment 421337") == 1
+    # after an empty line with rich 13.0
+    assert shown.lstrip().startswith("Experiment 421337  Running, ends at ")
+
+
+def test_wait_moved_to_the_background(steps, api, monkeypatch):
+    """Ctrl-Z then bg: the end is printed below what was typed since, the lines
+    above are not erased"""
+
+    def in_foreground():
+        return api.answers[EXPERIMENT] is LAUNCHED
+
+    steps(LAUNCHED, RUNNING)
+    monkeypatch.setattr(watch, "in_foreground", in_foreground)
+    shown = experiment_output(WAIT)
+    last = shown.rindex("Experiment 421337")
+    assert "Running" in shown[last:]
+    assert "\x1b[1A" not in shown[shown.rindex("Launching") : last]
 
 
 def test_wait_stopped(steps, capsys):
     """The last state stays above the error"""
     steps(WAITING_EXPERIMENT, ended("Stopped"))
-    assert wait_drawings(code=1)[-1] == "Experiment 421337  Stopped\n"
+    assert wait_states(code=1)[-1] == "Experiment 421337  Stopped"
     assert "already in state 'Stopped'" in capsys.readouterr().err
 
 
@@ -364,7 +422,7 @@ def test_wait_timeout(steps, api, capsys, monkeypatch):
     monkeypatch.setattr("iotlabcli.experiment._timeout", lambda *_: next(timeout))
     api.answers["delete experiments/421337"] = {"id": 421337, "status": "Ok"}
     shown = wait_drawings(f"{WAIT} --timeout 30 --cancel-on-timeout", code=1)
-    assert shown[-1] == "Experiment 421337  Waiting, expected to start at HOUR\n"
+    assert shown[-1] == ["Experiment 421337  Waiting, expected to start at HOUR"]
     assert "Timeout reached, cancelling experiment 421337" in capsys.readouterr().err
     assert api.requests == [EXPERIMENT, "delete experiments/421337"]
 
@@ -375,7 +433,7 @@ def test_wait_left(steps, capsys, monkeypatch, term):
     word Stopped would be read as its state"""
     steps(LAUNCHING, KeyboardInterrupt)
     monkeypatch.setenv("TERM", term)
-    expected = "Experiment 421337  Launching\nExperiment 421337 goes on\n"
+    expected = ["Experiment 421337  Launching", "Experiment 421337 goes on"]
     assert wait_drawings(code=1)[-1] == expected
     assert not capsys.readouterr().err
 
@@ -384,10 +442,10 @@ def test_wait_unknown_answer(steps):
     """The state is enough"""
     steps({"state": "Waiting"}, {**RUNNING, "start_date": "yesterday"})
     assert wait_drawings() == [
-        "* Experiment 421337",
-        "* Experiment 421337  Waiting",
-        "* Experiment 421337  Running",
-        "Experiment 421337  Running\n",
+        ["* Experiment 421337"],
+        ["* Experiment 421337  Waiting"],
+        ["* Experiment 421337  Running"],
+        ["Experiment 421337  Running"],
     ]
 
 
@@ -420,7 +478,7 @@ def test_wait_time_spent(monkeypatch, seconds, expected):
     """The time spent to wait"""
     now = [1000.0]
     monkeypatch.setattr(watch.time, "monotonic", lambda: now[0])
-    exp = watch.WaitedExperiment(421337)
+    exp = watch.WaitedExperiment(None, 421337)
     now[0] += seconds
     (line,) = lines(exp)
     assert line[2:] == f"Experiment 421337  {expected}"

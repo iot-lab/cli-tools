@@ -365,11 +365,28 @@ def _sites(sites: Iterable[str]) -> str:
     return ", ".join(site.split(".")[0] for site in sites)
 
 
+def launched_nodes(
+    exp: dict[str, Any], deployment: dict[str, list[str]] | None = None
+) -> Table | None:
+    """The nodes and what they run from the launch of the experiment, when OAR
+    has chosen them. None before
+    :param deployment: the nodes per result of the deployment, once started"""
+    launched = exp["state"] in ("toLaunch", "Launching") or started(exp)
+    if not launched or _asked_by_properties(exp):
+        return None
+    return _nodes_table(exp, deployment)
+
+
+def _asked_by_properties(exp: dict[str, Any]) -> bool:
+    """The nodes are the properties asked, they are not chosen yet"""
+    return any(isinstance(node, dict) for node in exp["nodes"])
+
+
 def _nodes_table(exp: dict[str, Any], deployment: dict[str, list[str]] | None) -> Table:
     """The nodes and what they run, one line per group of the same nodes"""
     columns = _nodes_columns(exp, deployment)
     values = list(columns.values())
-    if any(isinstance(node, dict) for node in exp["nodes"]):
+    if _asked_by_properties(exp):
         rows = _alias_rows(exp["nodes"], values)
     else:
         rows = _physical_rows(exp["nodes"], values)

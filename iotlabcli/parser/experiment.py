@@ -1164,7 +1164,7 @@ def wait_experiment_parser(opts: argparse.Namespace) -> Any:
         opts.cancel_on_timeout,
     )
     if common.on_terminal(opts):
-        return watch.wait_experiment(exp_id, wait)
+        return watch.wait_experiment(api, exp_id, wait)
 
     sys.stderr.write(f"Waiting that experiment {exp_id} gets in state {opts.state}\n")
     return wait()

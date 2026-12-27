@@ -77,6 +77,7 @@ def many_nodes(count):
     }
 
 
+NOT_SET = "1970-01-01T00:00:00Z"
 RPL_ROOT = nodes_of("grenoble", "m3", 1)
 RPL_NODES = nodes_of("grenoble", "m3", 2, 3, 4, 5, 6, 7, 8, 9, 10)
 LINUX = nodes_of("saclay", "a8", 101, 103)
@@ -215,6 +216,35 @@ def test_experiment_waiting_without_expected_start():
     assert ["Time", "20 min"] in rows(views.experiment_details(waiting))
     del waiting["scheduled_date"]
     assert ["Time", "20 min"] in rows(views.experiment_details(waiting))
+
+
+def test_launched_nodes():
+    """The nodes chosen by OAR, with their deployment once it is known"""
+    launching = {**RUNNING, "state": "Launching", "start_date": NOT_SET}
+    assert rows(views.launched_nodes(launching)) == [
+        ["Site", "Archi", "Nodes", "Firmware", "Profile"],
+        ["grenoble", "m3", "1", "rpl-root.elf", "consumption"],
+        ["grenoble", "m3", "2-10", "rpl-node.elf"],
+        ["saclay", "a8", "101+103"],
+    ]
+    titles = ["Site", "Archi", "Nodes", "Deployment", "Firmware", "Profile"]
+    for exp in (RUNNING, ended()):
+        assert rows(views.launched_nodes(exp, DEPLOYMENT))[0] == titles
+
+
+@pytest.mark.parametrize(
+    "exp",
+    (
+        WAITING,
+        {**WAITING, "state": "Launching"},
+        {**RUNNING, "state": "Waiting", "start_date": NOT_SET},
+        ended("Stopped", start_date=NOT_SET),
+    ),
+    ids=["waiting", "launched just now", "waiting for its nodes", "never started"],
+)
+def test_no_launched_nodes(exp):
+    """OAR has not chosen the nodes, or the experiment does not have them yet"""
+    assert views.launched_nodes(exp) is None
 
 
 @pytest.mark.parametrize(

@@ -43,7 +43,7 @@ from iotlabcli.parser import common, views
 STEP = 5
 # seconds before a request without answer is given up
 TIMEOUT = 30
-# drawings of the line of iotlab-experiment wait in a second, for its spinner
+# drawings of iotlab-experiment wait in a second, for its spinner
 WAIT_DRAWINGS = 10
 
 # Given by ipykernel to the commands of the notebook cells, the terminal of
@@ -170,45 +170,63 @@ def in_foreground() -> bool:
 
 
 class _ForegroundLive(Live):
-    """A display drawn in the foreground only, its end always"""
+    """A display drawn in the foreground only. In the background, its end is
+    printed once: drawn, it would erase the lines typed since the last drawing"""
 
     def refresh(self) -> None:
-        if in_foreground() or not self.is_started:
+        if in_foreground():
             super().refresh()
 
+    def stop(self) -> None:
+        super().stop()
+        if not in_foreground():
+            self.console.print(self.get_renderable())
 
-class WaitedExperiment:  # pylint: disable=too-few-public-methods
-    """An experiment on one line while its state is waited for"""
 
-    def __init__(self, exp_id: int) -> None:
+class WaitedExperiment:
+    """An experiment while its state is waited for: one line, and the nodes
+    from their choice by OAR"""
+
+    def __init__(self, api: Any, exp_id: int) -> None:
+        self.api = api
         self.exp_id = exp_id
         self.line = Text(f"Experiment {exp_id}")
+        self.nodes: RenderableType | None = None
+        self.deployment: dict[str, list[str]] | None = None
         self.since = time.monotonic()
         # rich draws the tables in ASCII when it has to, not the spinners
         ascii_only = common.console().options.ascii_only
         self.spinner = Spinner("line" if ascii_only else "dots")
 
     def update(self, exp: dict[str, Any]) -> bool:
-        """Read an answer of the API, True when the line is another one"""
+        """Read an answer of the API, True when the line is another one. The
+        deployment is asked until it is known"""
         last = self.line
+        self.deployment = self.deployment or deployment(self.api, exp)
         try:
             self.line = views.experiment_state(exp)
-        except common.UNKNOWN_RESULT:  # its dates: the state is enough
+            self.nodes = views.launched_nodes(exp, self.deployment)
+        except common.UNKNOWN_RESULT:  # its dates, its nodes: the state is enough
             known = {"id": self.exp_id, "state": exp["state"]}
             self.line = views.experiment_state(known)
+            self.nodes = None
         return self.line != last
 
-    def __rich__(self) -> RenderableType:
-        """The line between a spinner and the time spent to wait"""
+    def with_nodes(self, line: RenderableType) -> Group:
+        """The line, and the nodes when they are known"""
+        return Group(line) if self.nodes is None else Group(line, "", self.nodes)
+
+    def __rich__(self) -> Group:
+        """The line between a spinner and the time spent to wait, the nodes"""
         now = time.monotonic()
         minutes, seconds = divmod(int(now - self.since), 60)
         spent = f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
         self.spinner.text = Text.assemble(self.line, "  ", (spent, "dim"))
-        return self.spinner.render(now)
+        return self.with_nodes(self.spinner.render(now))
 
 
-def _wait_on_one_line(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:
-    """The line is drawn again, its last state stays on the terminal"""
+def _wait_redrawn(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:
+    """The experiment is drawn again, its last state stays on the terminal"""
     with _ForegroundLive(
         exp, console=common.console(), refresh_per_second=WAIT_DRAWINGS
     ) as live:
@@ -221,30 +239,33 @@ def _wait_on_one_line(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:
         try:
             wait(progress=progress)
         finally:
-            live.update(exp.line)
+            live.update(exp.with_nodes(exp.line))
 
 
-def _wait_on_several_lines(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:
-    """One line per state, where a drawing does not replace the last one"""
+def _wait_line_by_line(exp: WaitedExperiment, wait: Callable[..., Any]) -> None:
+    """One line per state then the nodes, where a drawing does not replace the
+    last one"""
 
     def progress(answer: dict[str, Any]) -> None:
         if exp.update(answer):
             common.show(exp.line)
 
     wait(progress=progress)
+    if exp.nodes is not None:
+        common.show(Group("", exp.nodes))
 
 
-def wait_experiment(exp_id: int, wait: Callable[..., Any]) -> None:
+def wait_experiment(api: Any, exp_id: int, wait: Callable[..., Any]) -> None:
     """Display the state of an experiment while it is waited for. Ctrl-C ends
     the command, the experiment goes on
     :param wait: experiment.wait_experiment with its arguments but `progress`"""
-    exp = WaitedExperiment(exp_id)
+    exp = WaitedExperiment(api, exp_id)
     redrawn = can_display() and not in_notebook()
     try:
         if redrawn:
-            _wait_on_one_line(exp, wait)
+            _wait_redrawn(exp, wait)
         else:
-            _wait_on_several_lines(exp, wait)
+            _wait_line_by_line(exp, wait)
     except KeyboardInterrupt:
         common.show(f"Experiment {exp_id} goes on")
         sys.exit(1)
