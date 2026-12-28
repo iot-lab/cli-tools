@@ -32,7 +32,7 @@ from urllib.error import HTTPError
 
 from iotlabcli.parser import common
 from iotlabcli.parser.common import print_result
-from iotlabcli.tests.my_mock import api_mock, api_mock_stop
+from iotlabcli.tests.my_mock import TtyStringIO, api_mock, api_mock_stop
 
 BUILTIN = "builtins"
 
@@ -154,6 +154,123 @@ class TestCommonParser(unittest.TestCase):
         with patch(f"{BUILTIN}.print") as mock_print:
             common.main_cli(function, parser, args)
             mock_print.assert_called_with(nodes_list_ret)
+
+
+def _greeting(result):
+    """A view of the tests"""
+    return f"Hello {result['name']}"
+
+
+class TestOutput(unittest.TestCase):
+    """The view of a result on a terminal, its JSON elsewhere"""
+
+    RESULT = {"name": "[red]you"}
+    JSON = '{\n    "name": "[red]you"\n}\n'
+
+    def _output(self, args=(), stdout=None, result=None, view=_greeting):
+        """What main_cli writes for a command with a view"""
+
+        def command(opts):
+            opts.view = view
+            return self.RESULT if result is None else result
+
+        stdout = stdout or TtyStringIO()
+        with patch("sys.stdout", stdout):
+            common.main_cli(command, common.base_parser(), list(args) or ["-u", "me"])
+        return stdout.getvalue()
+
+    def test_view_on_a_terminal(self):
+        """The text of the view, as it is: no markup of rich"""
+        self.assertEqual(self._output(), "Hello [red]you\n")
+
+    def test_json_elsewhere(self):
+        """A pipe, a file or $(...) gets the JSON"""
+        self.assertEqual(self._output(stdout=StringIO()), self.JSON)
+
+    def test_json_asked(self):
+        """--json, --jmespath and --format on a terminal"""
+        self.assertEqual(self._output(["--json"]), self.JSON)
+        self.assertEqual(self._output(["--jmespath", "name"]), '"[red]you"\n')
+        self.assertEqual(self._output(["--format", "len"]), "1\n")
+
+    def test_no_view(self):
+        """The JSON for a command without view, as the ones of the other tools"""
+        self.assertEqual(self._output(view=None), self.JSON)
+
+    def test_answer_unknown_to_the_view(self):
+        """The JSON when the view does not know the answer: the command
+        succeeded, on an API of another version"""
+        self.assertEqual(self._output(result={"id": 1}), '{\n    "id": 1\n}\n')
+        self.assertEqual(self._output(result=["a"]), '[\n    "a"\n]\n')
+
+    def test_no_result(self):
+        """Nothing for a command without answer"""
+
+        def command(opts):
+            opts.view = _greeting
+
+        with patch("sys.stdout", TtyStringIO()) as stdout:
+            common.main_cli(command, common.base_parser(), ["-u", "me"])
+        self.assertEqual(stdout.getvalue(), "")
+
+    def test_closed_stdout(self):
+        """Nothing is printed, the command succeeded (command >&-)"""
+
+        def command(opts):
+            opts.view = _greeting
+            return self.RESULT
+
+        with patch("sys.stdout", None):
+            common.main_cli(command, common.base_parser(), ["-u", "me"])
+
+    def test_json_after_the_command(self):
+        """--json before and after a sub-command"""
+        parser = argparse.ArgumentParser(parents=[common.base_parser()])
+        subparser = parser.add_subparsers(dest="command").add_parser("get")
+        common.add_json_to_commands([subparser])
+        for args, expected in (
+            (["get"], False),
+            (["--json", "get"], True),
+            (["get", "--json"], True),
+        ):
+            self.assertIs(parser.parse_args(args).json_output, expected, args)
+
+
+class TestNodesGroups(unittest.TestCase):
+    """Nodes written as in the -l option"""
+
+    def test_nodes_groups(self):
+        """By site and archi, in the order of the sites, archis and numbers"""
+        nodes = [
+            "m3-12.lille.iot-lab.info",
+            "m3-10.grenoble.iot-lab.info",
+            "st-lrwan1-5.saclay.iot-lab.info",
+            "m3-1.grenoble.iot-lab.info",
+            "a8-3.grenoble.iot-lab.info",
+            "m3-2.grenoble.iot-lab.info",
+        ]
+        self.assertEqual(
+            [str(group) for group in common.nodes_groups(nodes)],
+            [
+                "grenoble,a8,3",
+                "grenoble,m3,1-2+10",
+                "lille,m3,12",
+                "saclay,st-lrwan1,5",
+            ],
+        )
+
+    def test_other_names(self):
+        """A name that is not the one of a node, as the sites of the scripts"""
+        groups = common.nodes_groups(["grenoble.iot-lab.info", "m3-1.lille.iotlab"])
+        self.assertEqual(
+            [str(group) for group in groups], ["grenoble.iot-lab.info", "lille,m3,1"]
+        )
+        self.assertEqual(common.nodes_groups([]), [])
+
+    def test_domain_with_a_number(self):
+        """The site is the one of the node, whatever the domain"""
+        groups = common.nodes_groups(["st-lrwan1-5.saclay.testbed-2.example.org"])
+        self.assertEqual([str(group) for group in groups], ["saclay,st-lrwan1,5"])
 
 
 class TestNodeSelectionParser(unittest.TestCase):

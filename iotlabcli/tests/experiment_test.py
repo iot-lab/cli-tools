@@ -747,6 +747,11 @@ class TestExperimentWait(CommandMock):
             RuntimeError, experiment.wait_experiment, self.api, 123, step=0
         )
 
+        # Stopped by the user, or in error for OAR: the API names both Stopped
+        self.wait_ret = ["Waiting", "Stopped"]
+        with self.assertRaisesRegex(RuntimeError, "already in state 'Stopped'"):
+            experiment.wait_experiment(self.api, 123, step=0, timeout=0.5)
+
         # Timeout
         self.wait_ret = []
         self.assertRaises(
@@ -770,6 +775,17 @@ class TestExperimentWait(CommandMock):
             cancel_on_timeout=True,
         )
         stop_exp.assert_called_with(self.api, 123)
+
+    def test_wait_experiment_progress(self, get_exp, _):
+        """Each answer of the API is given to the caller, the last one too"""
+        self.wait_ret = ["Waiting", "Launching", "Running"]
+        get_exp.side_effect = self._get_exp
+        answers = []
+        experiment.wait_experiment(self.api, 123, step=0, progress=answers.append)
+        self.assertEqual(
+            [{"state": "Waiting"}, {"state": "Launching"}, {"state": "Running"}],
+            answers,
+        )
 
 
 class TestExperimentGetWriteExpArchive(unittest.TestCase):

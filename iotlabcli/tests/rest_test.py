@@ -52,6 +52,17 @@ class TestRest(unittest.TestCase):
         self.api = rest.Api("user", "password")
         self.api.url = self._url
 
+    def test_timeout(self):
+        """No timeout by default, the one of the Api object otherwise"""
+        ret_val = RequestRet(content='{"a": 1}', status_code=200)
+        with patch("requests.request", return_value=ret_val) as request:
+            api = rest.Api("user", "password")
+            for timeout in (None, 30):
+                api.timeout = timeout
+                api.method("page")
+                self.assertEqual(request.call_args[1]["timeout"], timeout)
+            self.assertIsNone(rest.Api.timeout)
+
     def test_method_no_content(self):
         """Test Api.method rest code 204"""
         ret_val = RequestRet(204, content="")

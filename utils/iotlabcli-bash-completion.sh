@@ -51,7 +51,7 @@ _iotlab_experiment() {
         case $cur in
             -*)
                 # No command name, complete with generic flags
-                COMPREPLY=($(compgen -W "-v --version -h --help -u --user -p --password --jmespath --jp --format --fmt" -- "$cur" ))
+                COMPREPLY=($(compgen -W "-v --version -h --help -u --user -p --password --json --jmespath --jp --format --fmt" -- "$cur" ))
                 return 0
                 ;;
             *)
@@ -76,7 +76,7 @@ _iotlab_experiment() {
                     _iotlab_site_scripts
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -p --print --print-json --print-yaml -n --name -d --duration -r --reservation -l --list -s --site-association --help-list --help-site-association' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -p --print --print-json --print-yaml -n --name -d --duration -r --reservation -l --list -s --site-association --help-list --help-site-association' -- "$cur" ))
             esac
             ;;
         script)
@@ -92,7 +92,7 @@ _iotlab_experiment() {
                     COMPREPLY=($(compgen -W "${_iotlab_sites[*]}" -- "$cur"))
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -i --id --run --kill --status' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -i --id --run --kill --status' -- "$cur" ))
             esac
            ;;
         stop)
@@ -101,7 +101,7 @@ _iotlab_experiment() {
                     _iotlab_experiment_id
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -i --id' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -i --id' -- "$cur" ))
             esac
             ;;
         get)
@@ -116,7 +116,7 @@ _iotlab_experiment() {
                     COMPREPLY=($(compgen -W "${_iotlab_states[*]}" -- "$cur"))
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -i --id -n --nodes -ni --nodes-id -p --print -a --archive -l --list --offset --limit --state -e --experiments --active' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -i --id -n --nodes -ni --nodes-id -p --print -a --archive -l --list --offset --limit --state -e --experiments --active --watch' -- "$cur" ))
             esac
             ;;
         load|check)
@@ -128,7 +128,7 @@ _iotlab_experiment() {
                     _filedir
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -f --file -l --list' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -f --file -l --list' -- "$cur" ))
             esac
             ;;
         reload)
@@ -140,7 +140,7 @@ _iotlab_experiment() {
                     # We don't need to complete there
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -i --id -d --duration -r --reservation' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -i --id -d --duration -r --reservation' -- "$cur" ))
             esac
             ;;
         info)
@@ -155,7 +155,7 @@ _iotlab_experiment() {
                     COMPREPLY=($(compgen -W "${_iotlab_states[*]}" -- "$cur"))
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help --site --archi --state -l --list -li --list-id' -- "$cur"))
+                    COMPREPLY=($(compgen -W '-h --help --json --site --archi --state -l --list -li --list-id' -- "$cur"))
                     ;;
             esac
             ;;
@@ -171,7 +171,7 @@ _iotlab_experiment() {
                     COMPREPLY=($(compgen -W "${_iotlab_states[*]}" -- "$cur"))
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -i --id --state --step --timeout' -- "$cur"))
+                    COMPREPLY=($(compgen -W '-h --help --json -i --id --state --step --timeout' -- "$cur"))
                     ;;
             esac
     esac
@@ -204,7 +204,7 @@ _iotlab_node() {
             _iotlab_resources_list
             ;;
         *)
-            COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version -i --id -sta --start -sto --stop -r --reset --flash-idle --debug-start --debug-stop -fl --flash --profile --profile-load --profile-reset -e --exclude -l --list --jmespath --jp --format --fmt' -- "$cur"))
+            COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version -i --id -sta --start -sto --stop -r --reset --flash-idle --debug-start --debug-stop -fl --flash --profile --profile-load --profile-reset -e --exclude -l --list --json --jmespath --jp --format --fmt' -- "$cur"))
             ;;
     esac
 }
@@ -215,7 +215,7 @@ _iotlab_auth() {
             # We don't need to complete there
             ;;
         *)
-            COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version --jmespath --jp --format --fmt' -- "$cur"))
+            COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version --json --jmespath --jp --format --fmt' -- "$cur"))
             ;;
     esac
 }
@@ -245,7 +245,7 @@ _iotlab_profile() {
         case $cur in
             -*)
                 # No command name, complete with generic flags
-                COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version --jmespath --jp --format --fmt' -- "$cur" ))
+                COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version --json --jmespath --jp --format --fmt' -- "$cur" ))
                 return 0
                 ;;
             *)
@@ -306,7 +306,7 @@ _iotlab_profile() {
                     # We don't need to complete there
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -n --name' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -n --name' -- "$cur" ))
             esac
             ;;
         get)
@@ -318,7 +318,7 @@ _iotlab_profile() {
                     COMPREPLY=($(compgen -W "${_iotlab_archis[*]}" -- "$cur"))
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help --n --name -l --list --archi' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json --n --name -l --list --archi' -- "$cur" ))
             esac
             ;;
         load)
@@ -327,7 +327,7 @@ _iotlab_profile() {
                     _filedir json
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -f --file' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -f --file' -- "$cur" ))
             esac
     esac
 }
@@ -357,7 +357,7 @@ _iotlab_robot() {
         case $cur in
             -*)
                 # No command name, complete with generic flags
-                COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version --jmespath --jp --format --fmt' -- "$cur" ))
+                COMPREPLY=($(compgen -W '-h --help -u --user -p --password -v --version --json --jmespath --jp --format --fmt' -- "$cur" ))
                 return 0
                 ;;
             *)
@@ -382,7 +382,7 @@ _iotlab_robot() {
                     _iotlab_experiment_id
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -e --exclude -l --list -i --id' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -e --exclude -l --list -i --id' -- "$cur" ))
             esac
             ;;
         update)
@@ -398,7 +398,7 @@ _iotlab_robot() {
                     ;;
                 *)
                     # TODO: also complete NAME,SITE
-                    COMPREPLY=($(compgen -W '-h --help -e --exclude -l --list -i --id' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -e --exclude -l --list -i --id' -- "$cur" ))
             esac
             ;;
         get)
@@ -407,7 +407,7 @@ _iotlab_robot() {
                     # TODO: complete NAME,SITE
                     ;;
                 *)
-                    COMPREPLY=($(compgen -W '-h --help -l --list -n --name' -- "$cur" ))
+                    COMPREPLY=($(compgen -W '-h --help --json -l --list -n --name' -- "$cur" ))
             esac
             ;;
     esac
@@ -442,8 +442,11 @@ _iotlab_status() {
         --state)
             COMPREPLY=($(compgen -W "${_iotlab_states[*]}" -- "$cur"))
             ;;
+        --limit)
+            # We don't need to complete there
+            ;;
         *)
-            COMPREPLY=($(compgen -W '-h --help -u --username -p --password -v --version -s --sites -n --nodes -ni --nodes-ids -er --experiments-running --site --archi --state --jmespath --jp --format --fmt' -- "$cur"))
+            COMPREPLY=($(compgen -W '-h --help -u --username -p --password -v --version -s --sites -n --nodes -ni --nodes-ids -er --experiments-running --site --archi --state --limit --json --jmespath --jp --format --fmt' -- "$cur"))
             ;;
     esac
 }

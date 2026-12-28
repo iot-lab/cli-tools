@@ -35,6 +35,7 @@ from unittest.mock import mock_open, patch
 from requests.auth import HTTPBasicAuth
 
 from iotlabcli import auth, rest
+from iotlabcli.tests.my_mock import TtyStringIO
 
 TEST_RC_FILE = "test_iotlabrc_file"
 
@@ -201,13 +202,6 @@ def make_token(sub="username", exp=None, jti="jti1"):
     if exp is not None:
         claims["exp"] = exp
     return ".".join((b64({"alg": "EdDSA", "typ": "JWT"}), b64(claims), "c2lnbmF0dXJl"))
-
-
-class TtyStringIO(io.StringIO):
-    """A stderr that is a terminal"""
-
-    def isatty(self):
-        return True
 
 
 class TestTokenFile(RcFileTestCase):

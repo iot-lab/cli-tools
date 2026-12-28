@@ -29,7 +29,7 @@ from argparse import ArgumentParser, RawTextHelpFormatter
 from typing import Any
 
 from iotlabcli import auth, helpers, rest
-from iotlabcli.parser import common, help_msgs
+from iotlabcli.parser import common, help_msgs, views
 from iotlabcli.profile import ProfileA8, ProfileCustom, ProfileM3
 
 PROFILE_PARSER = """
@@ -40,6 +40,15 @@ of a power supply mode and an automatic measure configuration
 (e.g. consumption, radio, ...)
 
 """
+
+
+# What a person sees of the results of the commands
+VIEWS: dict[str, common.View] = {
+    "addm3": views.profile_saved,
+    "adda8": views.profile_saved,
+    "addcustom": views.profile_saved,
+    "load": views.profile_saved,
+}
 
 
 def parse_options() -> ArgumentParser:
@@ -116,14 +125,16 @@ def parse_options() -> ArgumentParser:
         help="profile JSON representation path file",
     )
 
-    add_destinations_parser(
-        subparsers.add_parser(
-            "destinations",
-            help="manage the destinations of the streamed measures",
-            description=DESTINATIONS_PARSER,
-            formatter_class=RawTextHelpFormatter,
-        )
+    dest_parser = subparsers.add_parser(
+        "destinations",
+        help="manage the destinations of the streamed measures",
+        description=DESTINATIONS_PARSER,
+        formatter_class=RawTextHelpFormatter,
     )
+    add_destinations_parser(dest_parser)
+
+    # not the add commands: their --json prints the profile without adding it
+    common.add_json_to_commands((del_parser, get_parser, load_parser, dest_parser))
 
     return parser
 
@@ -170,6 +181,8 @@ def add_destinations_parser(parser: ArgumentParser) -> None:
     ):
         sub = subparsers.add_parser(command, help=help_msg)
         sub.add_argument("-n", "--name", required=True, help="destination name")
+
+    common.add_json_to_commands(subparsers.choices.values())
 
 
 def add_m3_a8_parser(node_type: str, subparser: ArgumentParser) -> None:
@@ -382,6 +395,8 @@ def add_profile_parser(api: Any, opts: argparse.Namespace) -> Any:
         "addcustom": _custom_profile,
     }
 
+    if opts.json:
+        opts.view = None  # a description to save
     try:
         profile = profile_func_d[opts.command](opts)
         return _add_profile(api, profile, opts.json)
@@ -422,8 +437,10 @@ def get_profile_parser(api: Any, opts: argparse.Namespace) -> Any:
     assert opts.list or opts.name is not None
 
     if opts.list:
+        opts.view = views.profiles_list
         profile_dict = api.get_profiles(opts.archi)
     else:
+        opts.view = views.profile
         profile_dict = api.get_profile(opts.name)
 
     return profile_dict
@@ -473,6 +490,8 @@ def destinations_parser(api: Any, opts: argparse.Namespace) -> Any:
         "add": lambda: api.add_streaming_destination(_destination(opts, True)),
         "update": lambda: api.update_streaming_destination(_destination(opts, False)),
     }
+    if opts.destinations_command == "list":
+        opts.view = views.destinations_list
     return commands[opts.destinations_command]()
 
 
@@ -491,6 +510,7 @@ def profile_parse_and_run(opts: argparse.Namespace) -> Any:
         "destinations": destinations_parser,
     }[opts.command]
 
+    opts.view = VIEWS.get(opts.command)
     return fct_parser(api, opts)
 
 

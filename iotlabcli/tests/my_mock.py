@@ -24,6 +24,7 @@
 import json
 import sys
 import unittest
+from io import StringIO
 from unittest.mock import Mock, patch
 
 from iotlabcli import experiment
@@ -45,6 +46,13 @@ class RequestRet:  # pylint:disable=too-few-public-methods
     def json(self):
         """Load output as JSON"""
         return json.loads(self.text)
+
+
+class TtyStringIO(StringIO):
+    """A stdout or a stderr that is a terminal"""
+
+    def isatty(self):
+        return True
 
 
 def api_mock(ret=None):

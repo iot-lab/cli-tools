@@ -1,6 +1,36 @@
 Changelog
 =========
 
+3.6.0
+-----
+
+- on a terminal, iotlab-experiment, iotlab-status, iotlab-node,
+  iotlab-profile and iotlab-auth show tables and sentences instead of the
+  JSON of the API. Nothing changes for the scripts: the JSON is printed in a
+  pipe, a file or ``$(...)``, and with --jmespath or --format. ``--json``
+  prints it on a terminal too: for a script that gives a terminal to the
+  commands (``ssh -t``)
+- in a notebook (JupyterLab), the ``!`` cells show the tables and Python code
+  gets the JSON: ``answer = !iotlab-experiment get -p``
+- iotlab-experiment get -p: the result of the deployment of the nodes, on a
+  terminal
+- iotlab-experiment get -p --watch: displays an experiment until its end, in a
+  terminal and not in a notebook cell
+- iotlab-experiment wait: on a terminal, the state of the experiment while it is
+  waited for, with its expected start or its end, and its nodes as soon as OAR
+  has chosen them, then the result of their deployment. In a notebook cell, which
+  is not redrawn, one line per state, then the nodes. ``wait_experiment`` has a
+  ``progress`` argument for it, called with each answer of the API
+- on a terminal, the long outputs are shortened: the first 50 nodes, the last 50
+  experiments, the first numbers of each group in iotlab-status --nodes-ids and
+  for the nodes of a large experiment. ``--limit 0`` shows everything,
+  iotlab-status has a --limit option for it
+- iotlab-experiment wait ends when the experiment is stopped, or fails to
+  start: it waited until its timeout
+- Api.timeout: seconds before a request without answer is an error, never by
+  default
+- rich is a new dependency
+
 3.5.0
 -----
 

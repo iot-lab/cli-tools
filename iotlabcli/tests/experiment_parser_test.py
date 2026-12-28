@@ -28,6 +28,7 @@ import json
 import os
 import tempfile
 import unittest
+import warnings
 from io import StringIO
 from unittest.mock import patch
 
@@ -119,6 +120,31 @@ class TestMainInfoParser(MainMock):
 
         experiment_parser.main(["get", "--list"])
         get_exp_list.assert_called_with(self.api, None, 0, 0)
+
+    @patch("iotlabcli.experiment.get_experiment")
+    def test_deprecation_warnings(self, get_exp):
+        """The warnings of get name the caller of the entry point, not a line
+        of this package"""
+        get_exp.return_value = {
+            "state": "Running",
+            "start_date": "1970-01-01T00:00:00Z",
+        }
+
+        def entry_point(option):
+            experiment_parser.main(["get", option])
+
+        def caller(option):
+            entry_point(option)
+
+        for option in ("-r", "-ri", "-s", "-st"):
+            with warnings.catch_warnings(record=True) as warned:
+                caller(option)
+            code = caller.__code__
+            self.assertEqual(
+                [(warning.filename, warning.lineno) for warning in warned],
+                [(code.co_filename, code.co_firstlineno + 1)],
+                option,
+            )
 
     def test_parser_error(self):
         """Test some parser errors directly"""

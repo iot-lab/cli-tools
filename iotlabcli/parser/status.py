@@ -22,13 +22,14 @@
 """Status parser"""
 
 import argparse
+import functools
 import sys
 from argparse import ArgumentParser, RawTextHelpFormatter
 from typing import Any
 
 import iotlabcli.status
 from iotlabcli import auth, rest
-from iotlabcli.parser import common, help_msgs
+from iotlabcli.parser import common, help_msgs, views
 
 STATUS_PARSER = """
 
@@ -46,12 +47,26 @@ Examples:
         $ iotlab-status --nodes
     * get available (state=Alive) M3 nodes list on Grenoble site
         $ iotlab-status --nodes --site grenoble --archi m3 --state Alive
+    * see all of them on a terminal, not only the first ones
+        $ iotlab-status --nodes --site grenoble --limit 0
     * get the Yocto images offered by the Grenoble site
         $ iotlab-status --images --site grenoble
     * get testbed running experiments list
         $ iotlab-status --running
 
 """
+
+
+# What a person sees of the results
+VIEWS: dict[str, common.View] = {
+    "sites": views.sites_list,
+    "nodes": views.testbed_nodes,
+    "nodes-ids": views.testbed_nodes_ids,
+    "experiments": views.testbed_experiments,
+    "images": views.site_images,
+}
+# the ones that --limit shortens
+LONG_VIEWS = ("nodes", "nodes-ids", "experiments")
 
 
 def parse_options() -> ArgumentParser:
@@ -135,6 +150,14 @@ def parse_options() -> ArgumentParser:
         type=lambda x: ("state", x),
         help="testbed nodes list filter by state",
     )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help=(
+            "lines of a long list shown on a terminal, all of them with 0"
+            f" (default: {views.MAX_LINES})"
+        ),
+    )
 
     return parser
 
@@ -148,6 +171,9 @@ def status_parse_and_run(opts: argparse.Namespace) -> Any:
         raise ValueError("--images needs --site")
     if opts.command == "images" and set(selection) != {"site"}:
         raise ValueError("--images accepts --site only")
+    opts.view = VIEWS[opts.command]
+    if opts.command in LONG_VIEWS:
+        opts.view = functools.partial(opts.view, limit=opts.limit)
     return iotlabcli.status.status_command(api, opts.command, **selection)
 
 
